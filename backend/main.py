@@ -798,6 +798,18 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned)
 
 
+MEDICOOVER_SEARCH_INDEX = []
+for _row in MEDICOOVER_KB:
+    _title = str(_row.get("title", "") or "")
+    _content = " ".join(
+        str(_row.get(field, "") or "")[:1000]
+        for field in ("overview", "causes", "treatment")
+    )
+    MEDICOOVER_SEARCH_INDEX.append(
+        (_normalize_text(_title), _normalize_text(_content), _row)
+    )
+
+
 def get_greeting_response(query: str, lang: str):
     norm = _normalize_text(query)
     if norm in AMHARIC_GREETINGS:
@@ -1542,14 +1554,7 @@ def find_detailed_disease_context(query: str, limit: int = 3) -> list:
         return []
 
     scored = []
-    for row in MEDICOOVER_KB:
-        title = str(row.get("title", "")).strip()
-        title_normalized = _normalize_text(title)
-        haystack = " ".join(
-            str(row.get(field, "") or "")
-            for field in ("title", "overview", "causes", "treatment")
-        )
-        haystack_normalized = _normalize_text(haystack)
+    for title_normalized, haystack_normalized, row in MEDICOOVER_SEARCH_INDEX:
         title_matches = sum(term in title_normalized for term in terms)
         content_matches = sum(term in haystack_normalized for term in terms)
         score = title_matches * 100 + content_matches
@@ -1645,7 +1650,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
             url,
             params={"key": api_key},
             json=payload,
-            timeout=25,
+            timeout=(3.05, 15),
         )
         if gemini_response.status_code != 200:
             print(f"Gemini request failed: {gemini_response.status_code} {gemini_response.text[:500]}")
