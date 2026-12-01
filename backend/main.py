@@ -1388,6 +1388,17 @@ def _build_tailored_amharic_profile(clean_q: str, comb_l: str, titles_am: list, 
     return None
 
 
+def _short_patient_excerpt(text: str, limit: int) -> str:
+    cleaned = re.sub(r"\s+", " ", clean_plain_text(str(text or ""))).strip()
+    if not cleaned:
+        return ""
+    sentence = re.split(r"(?<=[.!?።])\s+", cleaned, maxsplit=1)[0]
+    if len(sentence) <= limit:
+        return sentence
+    shortened = sentence[:limit].rsplit(" ", 1)[0].rstrip(" ,፣;:")
+    return f"{shortened}..."
+
+
 def build_patient_guidance(
     raw_query: str,
     effective_query: str,
@@ -1399,33 +1410,62 @@ def build_patient_guidance(
     direct = find_direct_disease_guide(effective_query) or find_direct_disease_guide(raw_query)
     if direct:
         if lang == "en":
-            return clean_plain_text(
-                f"Meaning ({direct['name_en']}):\n{direct['meaning_en']}\n\n"
-                f"Symptoms:\n{direct['symptoms_en']}\n\n"
-                f"Causes:\n{direct['causes_en']}\n\n"
-                f"Treatment:\n{direct['treatment_en']}"
+            if intent == "cause":
+                detail = _short_patient_excerpt(direct["causes_en"], 220)
+                return f"{direct['name_en']} may be caused by: {detail}\nPlease see a clinician if you may have been exposed."
+            if intent == "action":
+                detail = _short_patient_excerpt(direct["treatment_en"], 240)
+                return f"For {direct['name_en']}: {detail}\nA clinician should confirm the diagnosis and choose treatment."
+            detail = _short_patient_excerpt(direct["meaning_en"], 220)
+            symptoms = _short_patient_excerpt(direct["symptoms_en"], 180)
+            return (
+                f"{direct['name_en']}: {detail}\n"
+                f"Common symptoms include {symptoms}\n"
+                "What symptoms are you experiencing, and when did they start?"
             )
-        return clean_plain_text(
-            f"ምንነት ({direct['name_am']}):\n{direct['meaning_am']}\n\n"
-            f"ምልክቶች:\n{direct['symptoms_am']}\n\n"
-            f"መንስኤዎች:\n{direct['causes_am']}\n\n"
-            f"ሕክምና:\n{direct['treatment_am']}"
+        if intent == "cause":
+            detail = _short_patient_excerpt(direct["causes_am"], 220)
+            return f"{direct['name_am']}: {detail}\nይህ በሽታ እንዳለብዎ ከተጠራጠሩ በጤና ተቋም ይመርመሩ።"
+        if intent == "action":
+            detail = _short_patient_excerpt(direct["treatment_am"], 240)
+            return f"{direct['name_am']}-ийн үед: {detail}\nОнош болон тохирох эмчилгээг эмч шийднэ."
+        detail = _short_patient_excerpt(direct["meaning_am"], 220)
+        symptoms = _short_patient_excerpt(direct["symptoms_am"], 180)
+        return (
+            f"{direct['name_am']}: {detail}\n"
+            f"Түгээмэл шинж тэмдэг: {symptoms}\n"
+            "Танд ямар шинж тэмдэг илэрч, хэзээнээс эхэлсэн бэ?"
         )
 
     detailed_rows = find_detailed_disease_context(raw_query, limit=1)
     if detailed_rows:
         row = detailed_rows[0]
         title = str(row.get("title", "")).strip()
-        overview = str(row.get("overview", "")).strip()
-        causes = str(row.get("causes", "")).strip()
-        treatment = str(row.get("treatment", "")).strip()
-        return clean_plain_text(
-            f"ስለ '{title}'\n\n"
-            f"አጠቃላይ መረጃ:\n{overview[:3500]}\n\n"
-            f"መንስኤዎች:\n{causes[:2500]}\n\n"
-            f"ምርመራና ሕክምና:\n{treatment[:2500]}\n\n"
-            "ማሳሰቢያ: ይህ የጤና መረጃ ነው፤ ትክክለኛ ምርመራ እና መድኃኒት በጤና ባለሙያ በመመሪያ ብቻ ይወሰናል። "
-            "ከባድ ወይም በፍጥነት የተባባሱ ምልክቶች ሲኖሩ ወዲያውኑ ወደ ሆስፒታል ይሂዱ።"
+        if intent == "cause":
+            detail = _short_patient_excerpt(str(row.get("causes", "")), 240)
+            answer = f"{title}-ийн боломжит шалтгаан: {detail}"
+        elif intent == "action":
+            detail = _short_patient_excerpt(str(row.get("treatment", "")), 260)
+            answer = f"{title}-ийн үед {detail} Эмчилгээний шийдвэрийг эмч гаргана."
+        else:
+            detail = _short_patient_excerpt(str(row.get("overview", "")), 320)
+            answer = f"{title}: {detail}"
+        if lang == "en":
+            if intent == "cause":
+                answer = f"Possible causes: {detail}"
+            elif intent == "action":
+                answer = f"What to do: {detail} A clinician should decide the right treatment."
+            else:
+                answer = f"{title}: {detail}"
+            return (
+                f"{answer}\n\n"
+                "This is general information, not a diagnosis. What symptoms do you have, and when did they start? "
+                "Seek urgent care for severe breathing difficulty or confusion."
+            )
+        return (
+            f"{answer}\n\n"
+            "ይህ አጠቃላይ መረጃ እንጂ ምርመራ አይደለም። ምን ምልክት እንዳለዎትና መቼ እንደጀመረ ይንገሩኝ። "
+            "ከባድ የትንፋሽ እጥረት ወይም የንቃተ ህሊና መዛባት ካለ በአስቸኳይ ወደ ሆስፒታል ይሂዱ።"
         )
 
     clean_q = clean_plain_text(raw_query)
@@ -1609,16 +1649,19 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
     system_prompt = (
         "You are Misrak Chora AI, a hospital health information assistant for East Command "
         "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). "
-        "Answer naturally and in a disease-specific way. Explain meaning, common symptoms, "
-        "possible causes, diagnostic steps, treatment principles, prevention, and follow-up. "
+        "Speak directly to the patient in a calm, warm, conversational way, not like a textbook or article. "
+        "Use simple everyday language and answer only what the patient asked. "
+        "Keep the answer to at most 5 short sentences (about 90 words); avoid headings, long lists, "
+        "medical jargon, and uncommon abbreviations. Ask at most one focused follow-up question. "
+        "Explain meaning, common symptoms, possible causes, diagnostic steps, treatment principles, "
+        "prevention, or follow-up only when relevant to the question. "
         "Use the supplied offline sources; do not invent a diagnosis or prescribe exact drugs/doses. "
         "Never claim that a symptom confirms a disease. Say 'possible' and recommend appropriate "
         "clinical evaluation. Give urgent warning signs and tell the user to seek emergency care "
         "for severe or rapidly worsening symptoms. "
         f"Respond clearly in {response_language}. If hospital information is requested, give the "
         "name, purpose, system, creator, and local services of East Command Level 3 Hospital "
-        "and say the hospital information is available offline. "
-        "Keep the answer conversational and complete, but concise enough to read in chat."
+        "and say the hospital information is available offline."
     )
 
     payload = {
@@ -1640,7 +1683,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         "generationConfig": {
             "temperature": 0.2,
             "topP": 0.8,
-            "maxOutputTokens": 1200,
+            "maxOutputTokens": 500,
         },
     }
 
@@ -1790,6 +1833,7 @@ def ask_medical_ai():
                     history=history,
                 ),
                 "matches": matches[:5],
+                "source": "offline_fallback",
             }
         )
     except Exception as e:
