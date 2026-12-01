@@ -1688,17 +1688,37 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         },
     }
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    fallback_model = "gemini-3.6-flash"
+    models_to_try = [model]
+    if model != fallback_model:
+        models_to_try.append(fallback_model)
+
     try:
-        gemini_response = requests.post(
-            url,
-            params={"key": api_key},
-            json=payload,
-            timeout=(3.05, 15),
-        )
-        if gemini_response.status_code != 200:
-            print(f"Gemini request failed: {gemini_response.status_code} {gemini_response.text[:500]}")
-            return ""
+        for index, selected_model in enumerate(models_to_try):
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{selected_model}:generateContent"
+            )
+            gemini_response = requests.post(
+                url,
+                params={"key": api_key},
+                json=payload,
+                timeout=(3.05, 15),
+            )
+            if gemini_response.status_code == 503 and index < len(models_to_try) - 1:
+                print(
+                    f"Gemini model {selected_model} is unavailable (503); "
+                    f"retrying with {models_to_try[index + 1]}"
+                )
+                continue
+            if gemini_response.status_code != 200:
+                print(
+                    f"Gemini request failed: {gemini_response.status_code} "
+                    f"{gemini_response.text[:500]}"
+                )
+                return ""
+            break
+
         data = gemini_response.json()
         candidates = data.get("candidates") or []
         if not candidates:
