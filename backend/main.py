@@ -1688,10 +1688,13 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         },
     }
 
-    fallback_model = "gemini-3.6-flash"
+    fallback_models = ("gemini-3.6-flash", "gemini-3.5-flash-lite")
     models_to_try = [model]
-    if model != fallback_model:
-        models_to_try.append(fallback_model)
+    models_to_try.extend(
+        fallback_model
+        for fallback_model in fallback_models
+        if fallback_model not in models_to_try
+    )
 
     try:
         for index, selected_model in enumerate(models_to_try):
@@ -1699,7 +1702,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
                 "https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{selected_model}:generateContent"
             )
-            read_timeout = 25 if selected_model == fallback_model else 15
+            read_timeout = 20 if selected_model == "gemini-3.6-flash" else 15
             try:
                 gemini_response = requests.post(
                     url,
