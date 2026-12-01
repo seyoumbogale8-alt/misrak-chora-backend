@@ -5,6 +5,7 @@ import sys
 import traceback
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+import requests
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -754,6 +755,18 @@ for _entry in ICD11_KB:
         }
     )
 
+# Load the detailed Amharic disease handbook for disease-specific fallback answers.
+MEDICOOVER_KB = []
+_medicover_path = os.path.join(BACKEND_DIR, "medicover_am_diseases.json")
+if os.path.exists(_medicover_path):
+    try:
+        with open(_medicover_path, "r", encoding="utf-8") as _medicover_file:
+            _medicover_raw = json.load(_medicover_file)
+        if isinstance(_medicover_raw, list):
+            MEDICOOVER_KB = [row for row in _medicover_raw if isinstance(row, dict)]
+    except (json.JSONDecodeError, OSError) as _medicover_error:
+        print(f"Could not load detailed disease handbook: {_medicover_error}")
+
 
 def clean_plain_text(text: str) -> str:
     return re.sub(r"[*`]+", "", text or "").strip()
@@ -1387,6 +1400,22 @@ def build_patient_guidance(
             f"ሕክምና:\n{direct['treatment_am']}"
         )
 
+    detailed_rows = find_detailed_disease_context(raw_query, limit=1)
+    if detailed_rows:
+        row = detailed_rows[0]
+        title = str(row.get("title", "")).strip()
+        overview = str(row.get("overview", "")).strip()
+        causes = str(row.get("causes", "")).strip()
+        treatment = str(row.get("treatment", "")).strip()
+        return clean_plain_text(
+            f"ስለ '{title}'\n\n"
+            f"አጠቃላይ መረጃ:\n{overview[:3500]}\n\n"
+            f"መንስኤዎች:\n{causes[:2500]}\n\n"
+            f"ምርመራና ሕክምና:\n{treatment[:2500]}\n\n"
+            "ማሳሰቢያ: ይህ የጤና መረጃ ነው፤ ትክክለኛ ምርመራ እና መድኃኒት በጤና ባለሙያ በመመሪያ ብቻ ይወሰናል። "
+            "ከባድ ወይም በፍጥነት የተባባሱ ምልክቶች ሲኖሩ ወዲያውኑ ወደ ሆስፒታል ይሂዱ።"
+        )
+
     clean_q = clean_plain_text(raw_query)
     q_l = clean_q.lower()
     comb_l = f"{q_l} {(effective_query or '').lower()}"
@@ -1492,6 +1521,134 @@ def build_patient_guidance(
     )
 
 
+def find_detailed_disease_context(query: str, limit: int = 3) -> list:
+    """Search the bundled disease handbook using title and content terms."""
+    normalized = _normalize_text(clean_plain_text(query))
+    terms = [term for term in re.findall(r"[A-Za-z0-9\u1200-\u137f]+", normalized) if len(term) >= 2]
+    if not terms:
+        return []
+
+    scored = []
+    for row in MEDICOOVER_KB:
+        title = str(row.get("title", "")).strip()
+        haystack = " ".join(
+            str(row.get(field, "") or "")
+            for field in ("title", "overview", "causes", "treatment")
+        )
+        haystack_normalized = _normalize_text(haystack)
+        score = sum(
+            30 if term in _normalize_text(title) else 8 if term in haystack_normalized else 0
+            for term in terms
+        )
+        if score:
+            scored.append((score, row))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [row for _, row in scored[:limit]]
+
+
+def build_disease_context(query: str, matches: list) -> str:
+    sections = []
+    for row in find_detailed_disease_context(query):
+        title = str(row.get("title", "")).strip()
+        overview = str(row.get("overview", "")).strip()
+        causes = str(row.get("causes", "")).strip()
+        treatment = str(row.get("treatment", "")).strip()
+        sections.append(
+            "DETAILED OFFLINE SOURCE\n"
+            f"Title: {title}\n"
+            f"Overview: {overview[:2200]}\n"
+            f"Causes: {causes[:1800]}\n"
+            f"Treatment: {treatment[:1800]}"
+        )
+
+    for row in matches[:5]:
+        sections.append(
+            "ICD-11 OFFLINE SOURCE\n"
+            f"Code: {row.get('code', '')}\n"
+            f"Name: {row.get('name', '')}\n"
+            f"Definition: {str(row.get('definition', '')).strip()[:2200]}"
+        )
+
+    return "\n\n".join(sections)[:18000]
+
+
+def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return ""
+
+    model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
+    response_language = "Amharic" if lang == "am" else "English"
+    context = build_disease_context(query, matches)
+    history_text = "\n".join(
+        f"{'User' if str(item.get('sender', '')).lower() == 'user' else 'Assistant'}: "
+        f"{str(item.get('text', '')).strip()}"
+        for item in (history or [])[-12:]
+        if isinstance(item, dict)
+    )
+
+    system_prompt = (
+        "You are Misrak Chora AI, a hospital health information assistant for East Command "
+        "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). "
+        "Answer naturally and in a disease-specific way. Explain meaning, common symptoms, "
+        "possible causes, diagnostic steps, treatment principles, prevention, and follow-up. "
+        "Use the supplied offline sources; do not invent a diagnosis or prescribe exact drugs/doses. "
+        "Never claim that a symptom confirms a disease. Say 'possible' and recommend appropriate "
+        "clinical evaluation. Give urgent warning signs and tell the user to seek emergency care "
+        "for severe or rapidly worsening symptoms. "
+        f"Respond clearly in {response_language}. If hospital information is requested, give the "
+        "name, purpose, system, creator, and local services of East Command Level 3 Hospital "
+        "and say the hospital information is available offline. "
+        "Keep the answer conversational and complete, but concise enough to read in chat."
+    )
+
+    payload = {
+        "systemInstruction": {
+            "parts": [{"text": system_prompt}]
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{
+                    "text": (
+                        f"Conversation history:\n{history_text}\n\n"
+                        f"Offline medical context:\n{context}\n\n"
+                        f"Current user question: {query}"
+                    )
+                }]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.2,
+            "topP": 0.8,
+            "maxOutputTokens": 1200,
+        },
+    }
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        gemini_response = requests.post(
+            url,
+            params={"key": api_key},
+            json=payload,
+            timeout=25,
+        )
+        if gemini_response.status_code != 200:
+            print(f"Gemini request failed: {gemini_response.status_code} {gemini_response.text[:500]}")
+            return ""
+        data = gemini_response.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return ""
+        parts = candidates[0].get("content", {}).get("parts", [])
+        answer = "\n".join(str(part.get("text", "")).strip() for part in parts if part.get("text"))
+        return clean_plain_text(answer)
+    except requests.RequestException as exc:
+        print(f"Gemini connection failed: {exc}")
+        return ""
+
+
 @app.route("/", methods=["GET"])
 def read_root():
     return jsonify(
@@ -1553,14 +1710,6 @@ def ask_medical_ai():
 
         query = normalize_query(raw_query, lang)
 
-        triage = get_triage_response(query)
-
-        if triage:
-            return jsonify({
-                "answer": triage,
-                "matches": []
-            })
-
         q_lower = query.lower()
 
         if is_identity_query(q_lower):
@@ -1582,9 +1731,6 @@ def ask_medical_ai():
         if not matches and contextual_query != query:
             matches, _ = search_all_kb(query, lang=lang)
 
-        if not matches and looks_like_typo_or_unclear(query, lang):
-            return jsonify({"answer": build_clarification_message(raw_query, lang), "matches": []})
-
         if intent == "code":
             if not matches:
                 return jsonify(
@@ -1597,6 +1743,21 @@ def ask_medical_ai():
                         code_only or ("ኮድ አልተገኘም።" if lang == "am" else "Code not found.")
                     ),
                     "matches": matches[:10],
+                }
+            )
+
+        gemini_answer = call_gemini_chat(
+            query=raw_query,
+            history=history,
+            matches=matches,
+            lang=lang,
+        )
+        if gemini_answer:
+            return jsonify(
+                {
+                    "answer": gemini_answer,
+                    "matches": matches[:5],
+                    "source": "gemini_with_offline_context",
                 }
             )
 
