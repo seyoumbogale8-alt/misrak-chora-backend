@@ -1634,6 +1634,7 @@ def build_disease_context(query: str, matches: list) -> str:
 def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
+        print("Gemini request skipped: GEMINI_API_KEY is not configured")
         return ""
 
     model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
@@ -1701,9 +1702,20 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         data = gemini_response.json()
         candidates = data.get("candidates") or []
         if not candidates:
+            feedback = data.get("promptFeedback") or {}
+            print(
+                "Gemini returned no candidates: "
+                f"block_reason={feedback.get('blockReason', 'unspecified')}"
+            )
             return ""
-        parts = candidates[0].get("content", {}).get("parts", [])
+        candidate = candidates[0]
+        parts = candidate.get("content", {}).get("parts", [])
         answer = "\n".join(str(part.get("text", "")).strip() for part in parts if part.get("text"))
+        if not answer:
+            print(
+                "Gemini returned no text: "
+                f"finish_reason={candidate.get('finishReason', 'unspecified')}"
+            )
         return clean_plain_text(answer)
     except requests.RequestException as exc:
         print(f"Gemini connection failed: {exc}")
