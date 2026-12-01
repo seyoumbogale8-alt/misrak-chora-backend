@@ -1699,12 +1699,22 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
                 "https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{selected_model}:generateContent"
             )
-            gemini_response = requests.post(
-                url,
-                params={"key": api_key},
-                json=payload,
-                timeout=(3.05, 15),
-            )
+            read_timeout = 25 if selected_model == fallback_model else 15
+            try:
+                gemini_response = requests.post(
+                    url,
+                    params={"key": api_key},
+                    json=payload,
+                    timeout=(3.05, read_timeout),
+                )
+            except requests.Timeout:
+                if index < len(models_to_try) - 1:
+                    print(
+                        f"Gemini model {selected_model} timed out; "
+                        f"retrying with {models_to_try[index + 1]}"
+                    )
+                    continue
+                raise
             if gemini_response.status_code == 503 and index < len(models_to_try) - 1:
                 print(
                     f"Gemini model {selected_model} is unavailable (503); "
@@ -1738,7 +1748,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
             )
         return clean_plain_text(answer)
     except requests.RequestException as exc:
-        print(f"Gemini connection failed: {exc}")
+        print(f"Gemini connection failed for {selected_model}: {exc}")
         return ""
 
 
