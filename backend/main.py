@@ -13,6 +13,35 @@ for _p in (ROOT_DIR, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from guardrails import (
+    identity_answer,
+    is_app_info_query,
+    is_explicitly_blocked_topic,
+    is_health_related_query,
+    is_identity_query,
+    is_in_scope_query,
+    is_known_app_info_query,
+    known_app_info_answer,
+    scope_refusal,
+    unknown_app_info_reply,
+)
+from hospital_info import (
+    HOSPITAL_INFO_AM,
+    HOSPITAL_INFO_EN,
+    HOSPITAL_LOCATION_AM,
+    HOSPITAL_LOCATION_EN,
+    HOSPITAL_PHONE,
+    HOSPITAL_EMAIL,
+    HOSPITAL_FAX,
+    HOSPITAL_POSTAL_BOX,
+    HOSPITAL_PRICE_AM,
+    HOSPITAL_PRICE_EN,
+    HOSPITAL_SERVICES_AM,
+    HOSPITAL_SERVICES_EN,
+    hospital_info_answer,
+    is_hospital_info_query,
+)
+
 try:
     from icd11_kb import ICD11_KB
 except ModuleNotFoundError:
@@ -37,33 +66,6 @@ except ModuleNotFoundError:
 
 app = Flask(__name__)
 CORS(app)
-
-IDENTITY_AM = (
-    "እኔ የምስራቅ ጮራ AI እባላለሁ። በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የማገልገልዎ AI ነኝ። "
-    "የተፈጠርኩትም በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የአይ ሲቲ ሙያተኛ በሆነው በአስር አለቃ ስዩም ቦጋለ ነው።"
-)
-
-IDENTITY_EN = (
-    "I am Misrak Chora AI, your AI assistant at East Command Level 3 Hospital. "
-    "I was created by Corporal Seyoum Bogale, an ICT specialist at East Command Level 3 Hospital."
-)
-
-HOSPITAL_INFO_AM = (
-    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል መረጃ፦\n"
-    "- ስም፦ ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል\n"
-    "- የስርዓቱ ስም፦ የምስራቅ ጮራ AI (ክሊኒካል ድጋፍ እና የጤና መረጃ ስርዓት)\n"
-    "- ፈጣሪ፦ አስር አለቃ ስዩም ቦጋለ (የአይ ሲቲ ሙያተኛ - ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል)\n"
-    "- አገልግሎት፦ የተለያዩ የጤና ሁኔታዎችንና የሕክምና ምድቦችን ክሊኒካል መረጃ እንዲሁም የሆስፒታል አጠቃላይ መረጃ ማቅረብ።\n"
-    "- ማሳሰቢያ፦ ከባድ ወይም አጣዳፊ የጤና ምልክት ሲታይ ሳይዘገዩ በቀጥታ ወደ ሆስፒታል ወይም ወደ ሕክምና ባለሙያ መቅረብ ይመከራል።"
-)
-
-HOSPITAL_INFO_EN = (
-    "East Command Level 3 Hospital Information:\n"
-    "- System: Misrak Chora AI (Clinical Decision Support & Health Information System)\n"
-    "- Creator: Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)\n"
-    "- Purpose: Provides clinical guidance and health information as well as hospital details.\n"
-    "- Note: For urgent or severe symptoms, please seek immediate in-person medical evaluation at the hospital."
-)
 
 GREETING_AM = (
     "ሰላም! እኔ በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የምገኝ ምስራቅ ጮራ AI ረዳት ነኝ። "
@@ -845,42 +847,6 @@ def build_clarification_message(query: str, lang: str) -> str:
     )
 
 
-def is_identity_query(q_lower: str) -> bool:
-    am_patterns = [
-        "አንተ ማነህ",
-        "አንቺ ማን ነሽ",
-        "ማነህ",
-        "ማን ነህ",
-        "ማን ነሽ",
-        "ስምህ ማነው",
-        "ማን ፈጠረህ",
-        "ማን ሰራህ",
-        "ምስራቅ ጮራ",
-    ]
-    en_patterns = [
-        "who are you",
-        "what is your name",
-        "who created you",
-        "who made you",
-        "who built you",
-    ]
-    return any(p in q_lower for p in am_patterns + en_patterns)
-
-
-def is_hospital_info_query(q_lower: str) -> bool:
-    hospital_keys = [
-        "ሆስፒታል",
-        "ምስራቅ ዕዝ",
-        "ምስራቅ እዝ",
-        "ደረጃ 3",
-        "ደረጃ ሶስት",
-        "hospital",
-        "east command",
-        "level 3",
-    ]
-    return any(k in q_lower for k in hospital_keys)
-
-
 def find_direct_disease_guide(query: str):
     q_l = (query or "").lower()
     if "ቂጥኝ" in q_l or "syphilis" in q_l:
@@ -1650,12 +1616,17 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
     system_prompt = (
         "You are Misrak Chora AI, a hospital health information assistant for East Command "
         "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). "
+        "You may answer only health/medical questions and app facts explicitly present in the "
+        "supplied sources. Refuse military, religious, political, sexual, racist, and unrelated "
+        "requests briefly, in the user's language. For hospital facts, use only Hospital "
+        "Information; if a fact is missing, say it is not stored and do not guess. "
         "Speak directly to the patient in a calm, warm, conversational way, not like a textbook or article. "
         "Use simple everyday language and answer only what the patient asked. Do not greet or introduce "
         "yourself unless asked, and do not add unrelated hospital or offline-service details. "
         "Keep the answer to at most 3 short sentences (about 50 words); avoid headings, long lists, "
         "medical jargon, and uncommon abbreviations. Use only the requested language and do not mix "
-        "in phrases from other languages. Ask at most one focused follow-up question. "
+        "in phrases from other languages. Do not add English translations to Amharic replies. "
+        "Ask at most one focused follow-up question. "
         "Explain meaning, common symptoms, possible causes, diagnostic steps, treatment principles, "
         "prevention, or follow-up only when relevant to the question. "
         "Use the supplied offline sources; do not invent a diagnosis or prescribe exact drugs/doses. "
@@ -1774,10 +1745,21 @@ def get_hospital_info():
         {
             "hospital_am": "ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል",
             "hospital_en": "East Command Level 3 Hospital",
+            "location_am": HOSPITAL_LOCATION_AM,
+            "location_en": HOSPITAL_LOCATION_EN,
+            "phone": HOSPITAL_PHONE,
+            "email": HOSPITAL_EMAIL,
+            "fax": HOSPITAL_FAX,
+            "postal_box": HOSPITAL_POSTAL_BOX,
             "system_am": "የምስራቅ ጮራ AI",
             "system_en": "Misrak Chora AI",
             "creator_am": "አስር አለቃ ስዩም ቦጋለ (የአይ ሲቲ ሙያተኛ - ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል)",
             "creator_en": "Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)",
+            "services_am": HOSPITAL_SERVICES_AM,
+            "services_en": HOSPITAL_SERVICES_EN,
+            "prices_am": HOSPITAL_PRICE_AM,
+            "prices_en": HOSPITAL_PRICE_EN,
+            "price_list_available": False,
             "info_am": HOSPITAL_INFO_AM,
             "info_en": HOSPITAL_INFO_EN,
         }
@@ -1818,24 +1800,48 @@ def ask_medical_ai():
 
         q_lower = query.lower()
 
-        if is_identity_query(q_lower):
-            return jsonify(
-                {"answer": clean_plain_text(IDENTITY_AM if lang == "am" else IDENTITY_EN), "matches": []}
-            )
-
-        if is_hospital_info_query(q_lower):
+        if is_explicitly_blocked_topic(raw_query):
             return jsonify(
                 {
-                    "answer": clean_plain_text(HOSPITAL_INFO_AM if lang == "am" else HOSPITAL_INFO_EN),
+                    "answer": clean_plain_text(scope_refusal(lang)),
                     "matches": [],
+                    "source": "scope_guardrail",
+                }
+            )
+
+        if is_identity_query(q_lower):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(identity_answer(lang)),
+                    "matches": [],
+                    "source": "app_information",
                 }
             )
 
         contextual_query = build_contextual_search_query(query, history)
+
+        if is_hospital_info_query(query, context=contextual_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(hospital_info_answer(query, lang)),
+                    "matches": [],
+                    "source": "hospital_information",
+                }
+            )
+
         intent = detect_intent(q_lower)
         matches, _ = search_all_kb(contextual_query, lang=lang)
         if not matches and contextual_query != query:
             matches, _ = search_all_kb(query, lang=lang)
+
+        if is_known_app_info_query(raw_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(known_app_info_answer(lang)),
+                    "matches": [],
+                    "source": "app_information",
+                }
+            )
 
         if intent == "code":
             if not matches:
@@ -1849,6 +1855,30 @@ def ask_medical_ai():
                         code_only or ("ኮድ አልተገኘም።" if lang == "am" else "Code not found.")
                     ),
                     "matches": matches[:10],
+                }
+            )
+
+        if is_app_info_query(raw_query) and not is_health_related_query(raw_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(unknown_app_info_reply(lang)),
+                    "matches": [],
+                    "source": "app_information_unavailable",
+                }
+            )
+
+        previous_user_queries = _extract_user_history(history)
+        previous_user_query = previous_user_queries[-1] if previous_user_queries else ""
+        if not is_in_scope_query(
+            raw_query,
+            previous_user_query=previous_user_query,
+            has_medical_match=bool(matches),
+        ):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(scope_refusal(lang)),
+                    "matches": [],
+                    "source": "scope_guardrail",
                 }
             )
 
@@ -1883,11 +1913,26 @@ def ask_medical_ai():
         )
     except Exception as e:
         tb = traceback.format_exc()
-        print(tb)
-        return jsonify({
-            "answer": f"Error: {str(e)}\n\n{tb}",
-            "matches": []
-        }), 200
+        print(f"Chat request failed: {e}\n{tb}")
+        failed_request = request.get_json(silent=True)
+        failed_query = (
+            failed_request.get("question", "")
+            if isinstance(failed_request, dict)
+            else ""
+        )
+        lang = detect_language(str(failed_query))
+        error_message = (
+            "የጤና ጥያቄዎን ማስኬድ አልተቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
+            if lang == "am"
+            else "Your request could not be processed right now. Please try again later."
+        )
+        return jsonify(
+            {
+                "answer": clean_plain_text(error_message),
+                "matches": [],
+                "error": "internal_error",
+            }
+        ), 500
 
 
 if __name__ == "__main__":
