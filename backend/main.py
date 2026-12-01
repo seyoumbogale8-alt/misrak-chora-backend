@@ -1636,7 +1636,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
     if not api_key:
         return ""
 
-    model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
     response_language = "Amharic" if lang == "am" else "English"
     context = build_disease_context(query, matches)
     history_text = "\n".join(
