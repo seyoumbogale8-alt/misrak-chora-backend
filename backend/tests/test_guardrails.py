@@ -44,14 +44,15 @@ class ChatGuardrailTests(unittest.TestCase):
         self.assertTrue(is_health_related_query("ራስ ምታት አለኝ"))
         self.assertTrue(is_in_scope_query("What should I do about a fever?"))
         self.assertFalse(is_in_scope_query("How do I repair a bicycle?"))
-        self.assertFalse(
-            is_in_scope_query("How do I repair a bicycle?", has_medical_match=True)
-        )
         self.assertFalse(is_in_scope_query("What is the election result?"))
 
     def test_follow_up_only_inherits_a_valid_health_topic(self):
         self.assertTrue(
             is_in_scope_query("It started yesterday", "I have a fever")
+        )
+        self.assertTrue(is_in_scope_query("How long?", "I have a fever"))
+        self.assertFalse(
+            is_in_scope_query("How do I repair a bicycle?", "I have a fever")
         )
         self.assertFalse(
             is_in_scope_query("Continue", "Tell me about the election")

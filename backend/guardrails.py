@@ -60,6 +60,19 @@ _KNOWN_APP_INFO_AM = (
     "አፑ ምን ያደርጋል", "አፕሊኬሽኑ ምን", "የአፑ አገልግሎት",
     "ስርዓቱ ምን", "የምስራቅ ጮራ ምን", "ኦፍላይን መመሪያ",
 )
+_CONTEXTUAL_FOLLOW_UP_EN = (
+    "it", "this", "that", "they", "them", "these", "those", "what about",
+    "how long", "tell me more", "explain more", "continue", "since", "started",
+    "still", "yes", "no",
+)
+_CONTEXTUAL_FOLLOW_UP_AM = (
+    "ይህ", "ያ", "እሱ", "እሷ", "እነዚህ", "ከትናንት ጀምሮ", "ትናንት ጀመረ",
+    "አዎ", "አይ", "ቀጥል", "ተጨማሪ",
+)
+_CONTEXTUAL_FOLLOW_UP_EXACT_EN = (
+    "why", "when", "where", "how long", "and then", "okay", "ok",
+)
+_CONTEXTUAL_FOLLOW_UP_EXACT_AM = ("መቼ", "እንዴት", "ከዚያ")
 
 
 def _contains_term(text: str, term: str) -> bool:
@@ -107,6 +120,18 @@ def is_known_app_info_query(query: str) -> bool:
     return has_icd and asks_about_availability
 
 
+def _is_contextual_follow_up(query: str) -> bool:
+    text = (query or "").lower().strip()
+    normalized = re.sub(r"[?!.,።፣]+$", "", text).strip()
+    word_count = len(normalized.split())
+    return word_count <= 8 and (
+        _contains_any(text, _CONTEXTUAL_FOLLOW_UP_EN)
+        or _contains_any(text, _CONTEXTUAL_FOLLOW_UP_AM)
+        or normalized in _CONTEXTUAL_FOLLOW_UP_EXACT_EN
+        or normalized in _CONTEXTUAL_FOLLOW_UP_EXACT_AM
+    )
+
+
 def identity_answer(lang: str) -> str:
     if lang == "am":
         return (
@@ -135,7 +160,6 @@ def known_app_info_answer(lang: str) -> str:
 def is_in_scope_query(
     query: str,
     previous_user_query: str = "",
-    has_medical_match: bool = False,
 ) -> bool:
     if is_explicitly_blocked_topic(query):
         return False
@@ -148,6 +172,7 @@ def is_in_scope_query(
             is_health_related_query(previous_user_query)
             or is_app_info_query(previous_user_query)
         )
+        and _is_contextual_follow_up(query)
     )
 
 

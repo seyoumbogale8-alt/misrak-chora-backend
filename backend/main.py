@@ -1872,7 +1872,6 @@ def ask_medical_ai():
         if not is_in_scope_query(
             raw_query,
             previous_user_query=previous_user_query,
-            has_medical_match=bool(matches),
         ):
             return jsonify(
                 {
