@@ -1428,13 +1428,13 @@ def build_patient_guidance(
             return f"{direct['name_am']}: {detail}\nይህ በሽታ እንዳለብዎ ከተጠራጠሩ በጤና ተቋም ይመርመሩ።"
         if intent == "action":
             detail = _short_patient_excerpt(direct["treatment_am"], 240)
-            return f"{direct['name_am']}-ийн үед: {detail}\nОнош болон тохирох эмчилгээг эмч шийднэ."
+            return f"ለ{direct['name_am']}: {detail}\nተስማሚውን ሕክምና ሐኪም ይወስናል።"
         detail = _short_patient_excerpt(direct["meaning_am"], 220)
         symptoms = _short_patient_excerpt(direct["symptoms_am"], 180)
         return (
             f"{direct['name_am']}: {detail}\n"
-            f"Түгээмэл шинж тэмдэг: {symptoms}\n"
-            "Танд ямар шинж тэмдэг илэрч, хэзээнээс эхэлсэн бэ?"
+            f"የተለመዱ ምልክቶች: {symptoms}\n"
+            "ምን ምልክት እያስቸገረዎት ነው፣ መቼ ጀመረ?"
         )
 
     detailed_rows = find_detailed_disease_context(raw_query, limit=1)
@@ -1443,10 +1443,10 @@ def build_patient_guidance(
         title = str(row.get("title", "")).strip()
         if intent == "cause":
             detail = _short_patient_excerpt(str(row.get("causes", "")), 240)
-            answer = f"{title}-ийн боломжит шалтгаан: {detail}"
+            answer = f"{title} ሊኖሩ የሚችሉ መንስኤዎች: {detail}"
         elif intent == "action":
             detail = _short_patient_excerpt(str(row.get("treatment", "")), 260)
-            answer = f"{title}-ийн үед {detail} Эмчилгээний шийдвэрийг эмч гаргана."
+            answer = f"{title} ሲኖር: {detail} ተስማሚውን ሕክምና ሐኪም ይወስናል።"
         else:
             detail = _short_patient_excerpt(str(row.get("overview", "")), 320)
             answer = f"{title}: {detail}"
