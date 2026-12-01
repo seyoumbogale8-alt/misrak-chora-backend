@@ -1524,22 +1524,35 @@ def build_patient_guidance(
 def find_detailed_disease_context(query: str, limit: int = 3) -> list:
     """Search the bundled disease handbook using title and content terms."""
     normalized = _normalize_text(clean_plain_text(query))
-    terms = [term for term in re.findall(r"[A-Za-z0-9\u1200-\u137f]+", normalized) if len(term) >= 2]
+    stop_words = {
+        "a", "an", "the", "what", "is", "are", "about", "tell", "explain", "please",
+        "symptom", "symptoms", "sign", "signs", "cause", "causes", "treatment", "treat",
+        "manage", "management", "diagnosis", "diagnose", "prevention", "prevent", "cure",
+        "and", "or", "of", "for", "how", "do", "does", "can", "should", "i", "me", "my",
+        "disease", "condition", "syndrome", "disorder",
+        "ስለ", "ምን", "ምልክት", "ምልክቶች", "መንስኤ", "ምክንያት", "ሕክምና", "ህክምና",
+        "እንዴት", "ምንድን", "ነው", "ናቸው", "አለው",
+    }
+    terms = [
+        term
+        for term in re.findall(r"[A-Za-z0-9\u1200-\u137f]+", normalized)
+        if len(term) >= 2 and term not in stop_words
+    ]
     if not terms:
         return []
 
     scored = []
     for row in MEDICOOVER_KB:
         title = str(row.get("title", "")).strip()
+        title_normalized = _normalize_text(title)
         haystack = " ".join(
             str(row.get(field, "") or "")
             for field in ("title", "overview", "causes", "treatment")
         )
         haystack_normalized = _normalize_text(haystack)
-        score = sum(
-            30 if term in _normalize_text(title) else 8 if term in haystack_normalized else 0
-            for term in terms
-        )
+        title_matches = sum(term in title_normalized for term in terms)
+        content_matches = sum(term in haystack_normalized for term in terms)
+        score = title_matches * 100 + content_matches
         if score:
             scored.append((score, row))
 
