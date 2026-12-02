@@ -5,15 +5,6 @@ HOSPITAL_EMAIL = "eastcommandlevel3hospital@gmail.com"
 HOSPITAL_FAX = "0252116704"
 HOSPITAL_POSTAL_BOX = "140"
 
-_APP_SERVICES_AM = (
-    "በአፑ የተመዘገቡ አገልግሎቶች፦ ለአጠቃላይና ለጤና ጥያቄዎች መልስ፣ "
-    "ከኢንተርኔት ውጭ የሚሰራ የሕክምና መመሪያ፣ እና የICD-11 የበሽታ ኮድ ፍለጋ።"
-)
-_APP_SERVICES_EN = (
-    "The app answers general and health questions, and includes an offline medical "
-    "handbook and ICD-11 disease-code lookup."
-)
-
 HOSPITAL_SERVICES_AM = (
     "የሆስፒታሉ ሙሉ የክፍሎችና የአገልግሎቶች ዝርዝር እዚህ የለኝም። "
     f"የሚፈልጉት አገልግሎት መኖሩን ለማረጋገጥ {HOSPITAL_PHONE} ላይ ይደውሉ።"
@@ -24,15 +15,16 @@ HOSPITAL_SERVICES_EN = (
 )
 
 HOSPITAL_RECOMMENDATION_AM = (
-    "ድሬዳዋ ከተማ ከሆኑ፣ በኩባ ካምፕ የሚገኘው የምስራቅ ዕዝ ደረጃ 3 "
-    "ሆስፒታል ለሕክምና ጥሩ አማራጭ ነው። "
-    f"ለመገናኘት {HOSPITAL_PHONE} ይደውሉ። "
-    "ስለ ሆስፒታሉ አገልግሎቶች ተጨማሪ መረጃ ከፈለጉ ይጠይቁኝ።"
+    "ድሬዳዋ ከተማ ከሆኑና ሕክምና እየፈለጉ ከሆነ፣ በኩባ ካምፕ የሚገኘው "
+    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል ጥሩ አማራጭ ነው። "
+    f"ስለሚፈልጉት እርዳታ ለመጠየቅ {HOSPITAL_PHONE} ላይ ይደውሉ። "
+    "ስለ ሆስፒታሉ አገልግሎቶች ማወቅ ከፈለጉ ይጠይቁኝ፤ ያለኝን መረጃ በደስታ እነግርዎታለሁ።"
 )
 HOSPITAL_RECOMMENDATION_EN = (
-    "If you're in Dire Dawa, East Command Level 3 Hospital in Koba Camp is a strong "
-    f"local option for care. Call {HOSPITAL_PHONE} to reach the hospital. If you'd "
-    "like more information about its services, just ask me."
+    "If you're in Dire Dawa and looking for care, East Command Level 3 Hospital in "
+    f"Koba Camp is a good local option to consider. Call {HOSPITAL_PHONE} to ask "
+    "about the care you need, and feel free to ask me if you'd like to know more "
+    "about the hospital's services."
 )
 
 HOSPITAL_PRICE_AM = (
@@ -55,26 +47,16 @@ HOSPITAL_LOCATION_INFO_EN = (
 )
 
 HOSPITAL_INFO_AM = (
-    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል፦\n"
-    f"ቦታ፦ {HOSPITAL_LOCATION_AM}።\n"
-    f"መገናኛ፦ {HOSPITAL_PHONE}፣ {HOSPITAL_EMAIL}፣ ፋክስ {HOSPITAL_FAX}፣ "
-    f"ፖስታ ሳጥን {HOSPITAL_POSTAL_BOX}።\n"
-    "የስርዓቱ ስም፦ ምስራቅ ጮራ AI።\n"
-    "ፈጣሪ፦ አስር አለቃ ስዩም ቦጋለ፣ የአይ ሲቲ ሙያተኛ።\n"
-    f"{_APP_SERVICES_AM}\n"
-    "የሆስፒታሉ ሙሉ የሕክምና አገልግሎትና ዋጋ ዝርዝር በአፑ ውስጥ አልተመዘገበም፤ "
-    "ዋጋ ለማወቅ በአካል ሆስፒታሉን ይጎብኙ።"
+    f"የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል በ{HOSPITAL_LOCATION_AM} ይገኛል። "
+    f"ስለ ሆስፒታሉ ለመጠየቅ {HOSPITAL_PHONE} ላይ ይደውሉ። "
+    "ምስራቅ ጮራ AI ለአጠቃላይና ለጤና ጥያቄዎች ይረዳል፤ "
+    "ከኢንተርኔት ውጭ የሚሰራ የሕክምና መመሪያና የICD-11 ፍለጋም አለው።"
 )
 HOSPITAL_INFO_EN = (
-    "East Command Level 3 Hospital:\n"
-    f"Location: {HOSPITAL_LOCATION_EN}.\n"
-    f"Contact: {HOSPITAL_PHONE}; {HOSPITAL_EMAIL}; fax {HOSPITAL_FAX}; "
-    f"postal box {HOSPITAL_POSTAL_BOX}.\n"
-    "System: Misrak Chora AI.\n"
-    "Creator: Corporal Seyoum Bogale, an ICT specialist.\n"
-    f"{_APP_SERVICES_EN}\n"
-    "The complete hospital clinical-service and price lists are not stored in the app. "
-    "Visit the hospital for current prices."
+    f"East Command Level 3 Hospital is in {HOSPITAL_LOCATION_EN}. "
+    f"You can call {HOSPITAL_PHONE} for information about the hospital. "
+    "Misrak Chora AI can help with general and health questions, and includes an "
+    "offline medical handbook and ICD-11 disease-code lookup."
 )
 
 _HOSPITAL_TERMS = (

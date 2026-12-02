@@ -132,6 +132,20 @@ class HospitalInfoTests(unittest.TestCase):
         self.assertIn("Koba Camp, Dire Dawa", answer)
         self.assertNotIn("Harar", answer)
 
+    def test_general_hospital_info_is_conversational_not_a_labeled_profile(self):
+        amharic = hospital_info_answer("Tell me about the hospital", "am")
+        english = hospital_info_answer("Tell me about the hospital", "en")
+
+        self.assertIn("ኩባ ካምፕ", amharic)
+        self.assertIn("0252115095", amharic)
+        self.assertNotIn("ስም፦", amharic)
+        self.assertNotIn("ፈጣሪ፦", amharic)
+        self.assertNotIn("ስርዓት፦", amharic)
+        self.assertIn("Koba Camp, Dire Dawa", english)
+        self.assertIn("0252115095", english)
+        self.assertNotIn("Creator:", english)
+        self.assertNotIn("System:", english)
+
     def test_price_answer_does_not_invent_prices(self):
         answer = hospital_info_answer("What is the hospital price?", "am")
         self.assertEqual(answer, HOSPITAL_PRICE_AM)
@@ -154,6 +168,12 @@ class HospitalInfoTests(unittest.TestCase):
                 "ኩባ ካምፕ",
             ),
             (
+                "ድሬዳዋ ነው ያለሁት የት ሆስፒታል ብሄድ ጥሩ ህክምና አገኛለው",
+                "am",
+                HOSPITAL_RECOMMENDATION_AM,
+                "ኩባ ካምፕ",
+            ),
+            (
                 "I'm in Dire Dawa. Which hospital should I go to for treatment?",
                 "en",
                 HOSPITAL_RECOMMENDATION_EN,
@@ -168,7 +188,12 @@ class HospitalInfoTests(unittest.TestCase):
                 self.assertEqual(answer, expected)
                 self.assertIn(location, answer)
                 self.assertIn("0252115095", answer)
-                self.assertIn("ይጠይቁኝ" if lang == "am" else "just ask me", answer)
+                self.assertIn(
+                    "ይጠይቁኝ" if lang == "am" else "feel free to ask me",
+                    answer,
+                )
+                self.assertNotIn("ፈጣሪ፦", answer)
+                self.assertNotIn("ስርዓት፦", answer)
 
     def test_medical_question_about_going_to_a_hospital_is_not_hospital_info(self):
         self.assertFalse(
@@ -245,6 +270,7 @@ class BackendRouteTests(unittest.TestCase):
         self.assertNotIn("Do not answer religious", prompt)
         self.assertIn("Do not invent app versions", prompt)
         self.assertIn("Do not claim access to doctors, specialists", prompt)
+        self.assertIn("Do not present ordinary replies as labeled profiles", prompt)
 
     def test_general_query_without_gemini_reports_service_unavailable(self):
         with patch.object(main, "search_all_kb") as search, patch.object(

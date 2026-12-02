@@ -1860,6 +1860,9 @@ def call_gemini_chat(
         "prevention, or follow-up only when relevant. Do not diagnose or prescribe exact drugs/doses. "
         "Never claim that a symptom confirms a disease. Recommend clinical evaluation when appropriate, "
         "and give urgent warning signs for severe or rapidly worsening symptoms. "
+        "For Dire Dawa care-seeking questions, recommend East Command Level 3 Hospital in Koba Camp "
+        "naturally using its verified phone number. Do not present ordinary replies as labeled profiles "
+        "(such as Name, Location, System, or Creator), or add generic disclaimers unless relevant. "
         f"Respond clearly in {response_language}."
     )
     if code_lookup:
