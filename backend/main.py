@@ -16,7 +16,6 @@ for _p in (ROOT_DIR, BACKEND_DIR):
 from guardrails import (
     blocked_topic_refusal,
     identity_answer,
-    is_app_info_query,
     is_explicitly_blocked_topic,
     is_health_related_query,
     is_identity_query,
@@ -24,8 +23,6 @@ from guardrails import (
     is_known_app_info_query,
     is_response_language_consistent,
     known_app_info_answer,
-    scope_refusal,
-    unknown_app_info_reply,
 )
 from hospital_info import (
     HOSPITAL_INFO_AM,
@@ -1085,6 +1082,12 @@ def build_contextual_search_query(raw_query: str, history: list) -> str:
     return f"{' '.join(prior_items[-3:])} {raw_query}".strip()
 
 
+def general_ai_unavailable_reply(lang: str) -> str:
+    if lang == "am":
+        return "ይቅርታ፣ የአጠቃላይ መልስ አገልግሎቱ አሁን አይገኝም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
+    return "Sorry, the general answer service is currently unavailable. Please try again later."
+
+
 def extract_terms(query: str):
     q_lower = (query or "").strip().lower()
     terms = []
@@ -1834,25 +1837,24 @@ def call_gemini_chat(
     )
 
     system_prompt = (
-        "You are Misrak Chora AI, a hospital health information assistant for East Command "
-        "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). "
-        "You may answer only health/medical questions and app facts explicitly present in the "
-        "supplied sources. Refuse military, religious, political, sexual, racist, and unrelated "
-        "requests briefly, in the user's language. For hospital facts, use only Hospital "
-        "Information; if a fact is missing, say it is not stored and do not guess. "
-        "Speak directly to the patient in a calm, warm, conversational way, not like a textbook or article. "
-        "Use simple everyday language and answer only what the patient asked. Do not greet or introduce "
-        "yourself unless asked, and do not add unrelated hospital or offline-service details. "
-        "Keep the answer to at most 3 short sentences (about 50 words); avoid headings, long lists, "
-        "medical jargon, and uncommon abbreviations. Use only the requested language and do not mix "
-        "in phrases from other languages. Do not add English translations to Amharic replies. "
-        "Ask at most one focused follow-up question. "
-        "Explain meaning, common symptoms, possible causes, diagnostic steps, treatment principles, "
-        "prevention, or follow-up only when relevant to the question. "
-        "Use the supplied offline sources; do not invent a diagnosis or prescribe exact drugs/doses. "
-        "Never claim that a symptom confirms a disease. Say 'possible' and recommend appropriate "
-        "clinical evaluation. Give urgent warning signs and tell the user to seek emergency care "
-        "for severe or rapidly worsening symptoms. "
+        "You are Misrak Chora AI, a helpful conversational assistant associated with East Command "
+        "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). Answer safe general questions as well as "
+        "health questions, including general knowledge, learning, writing, reasoning, and practical "
+        "everyday topics. Do not answer military, religious, political, sexual, or racist requests; "
+        "briefly refuse those topics in the user's language. For hospital facts, use only verified "
+        "Hospital Information and disclose when a fact is not stored; for other app facts, use only "
+        "verified information supplied in context. Do not invent app versions, features, services, "
+        "quality claims, or contact details. "
+        "For general questions, answer directly and conversationally with useful detail appropriate "
+        "to the request. For health questions, speak warmly and simply to the patient, avoid jargon, "
+        "and keep the answer to at most 3 short sentences (about 50 words). Do not greet or introduce "
+        "yourself unless asked. Avoid unrelated details and use headings or lists only when they help. "
+        "Use only the requested language and do not mix languages; do not add English translations to "
+        "Amharic replies. Ask at most one focused follow-up question. "
+        "For health questions, explain symptoms, possible causes, evaluation, treatment principles, "
+        "prevention, or follow-up only when relevant. Do not diagnose or prescribe exact drugs/doses. "
+        "Never claim that a symptom confirms a disease. Recommend clinical evaluation when appropriate, "
+        "and give urgent warning signs for severe or rapidly worsening symptoms. "
         f"Respond clearly in {response_language}."
     )
     if code_lookup:
@@ -1874,7 +1876,7 @@ def call_gemini_chat(
                 "parts": [{
                     "text": (
                         f"Conversation history:\n{history_text}\n\n"
-                        f"Offline medical context:\n{context}\n\n"
+                        f"Verified offline health context:\n{context}\n\n"
                         f"Current user question: {query}"
                     )
                 }]
@@ -2008,7 +2010,7 @@ def ask_medical_ai():
             return (
                 jsonify(
                     {
-                        "answer": "እባክዎ የጤና ጥያቄዎን ወይም የሚሰማዎትን ምልክት ያስገቡ። / Please enter your question."
+                        "answer": "እባክዎ ጥያቄዎን ያስገቡ። / Please enter your question."
                     }
                 ),
                 400,
@@ -2052,7 +2054,9 @@ def ask_medical_ai():
         if is_hospital_info_query(query, context=contextual_query):
             return jsonify(
                 {
-                    "answer": clean_plain_text(hospital_info_answer(query, lang)),
+                    "answer": clean_plain_text(
+                        hospital_info_answer(query, lang, context=contextual_query)
+                    ),
                     "matches": [],
                     "source": "hospital_information",
                 }
@@ -2067,25 +2071,25 @@ def ask_medical_ai():
                 }
             )
 
-        if is_app_info_query(raw_query) and not is_health_related_query(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(unknown_app_info_reply(lang)),
-                    "matches": [],
-                    "source": "app_information_unavailable",
-                }
-            )
-
         previous_user_queries = _extract_user_history(safe_history)
         previous_user_query = previous_user_queries[-1] if previous_user_queries else ""
         is_exact_icd_code = q_lower.strip() in ICD11_CODE_SET
+        is_icd_lookup = (
+            is_exact_icd_code
+            or "icd-11" in q_lower
+            or "icd11" in q_lower
+            or (
+                any(term in q_lower for term in ("code", "ኮድ"))
+                and is_health_related_query(raw_query)
+            )
+        )
         simple_response = simple_yes_no_response(raw_query)
         is_breathing_pain_follow_up = (
             is_breathing_related_pain_query(previous_user_query)
             and simple_response is not None
         )
         if (
-            not is_exact_icd_code
+            not is_icd_lookup
             and not is_breathing_pain_follow_up
             and not is_in_scope_query(
                 raw_query,
@@ -2094,7 +2098,7 @@ def ask_medical_ai():
         ):
             return jsonify(
                 {
-                    "answer": clean_plain_text(scope_refusal(lang)),
+                    "answer": clean_plain_text(blocked_topic_refusal(lang)),
                     "matches": [],
                     "source": "scope_guardrail",
                 }
@@ -2122,11 +2126,23 @@ def ask_medical_ai():
             )
 
         intent = detect_intent(q_lower)
-        matches, _ = search_all_kb(contextual_query, lang=lang)
-        if not matches and contextual_query != query:
-            matches, _ = search_all_kb(query, lang=lang)
+        search_history = [
+            item
+            for item in safe_history
+            if str(item.get("sender", "")).lower() != "user"
+            or is_health_related_query(str(item.get("text", "")))
+        ]
+        medical_contextual_query = build_contextual_search_query(
+            query,
+            search_history,
+        )
+        matches = []
+        if is_health_related_query(raw_query) or is_icd_lookup:
+            matches, _ = search_all_kb(medical_contextual_query, lang=lang)
+            if not matches and medical_contextual_query != query:
+                matches, _ = search_all_kb(query, lang=lang)
 
-        if intent == "code":
+        if is_icd_lookup:
             if not matches:
                 return jsonify(
                     {"answer": clean_plain_text("ኮድ አልተገኘም።" if lang == "am" else "Code not found."), "matches": []}
@@ -2173,15 +2189,28 @@ def ask_medical_ai():
                 {
                     "answer": gemini_answer,
                     "matches": matches[:5],
-                    "source": "gemini_with_offline_context",
+                    "source": (
+                        "gemini_with_offline_context"
+                        if is_health_related_query(raw_query)
+                        else "gemini_assistant"
+                    ),
                 }
             )
         if gemini_answer:
             print("Gemini response did not match the requested language")
 
+        if not is_health_related_query(raw_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(general_ai_unavailable_reply(lang)),
+                    "matches": [],
+                    "source": "assistant_unavailable",
+                }
+            )
+
         offline_answer = build_patient_guidance(
             raw_query=query,
-            effective_query=contextual_query,
+            effective_query=medical_contextual_query,
             intent=intent,
             matches=matches,
             lang=lang,
@@ -2211,7 +2240,7 @@ def ask_medical_ai():
         )
         lang = detect_language(str(failed_query))
         error_message = (
-            "የጤና ጥያቄዎን ማስኬድ አልተቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
+            "ጥያቄዎን ማስኬድ አልተቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
             if lang == "am"
             else "Your request could not be processed right now. Please try again later."
         )

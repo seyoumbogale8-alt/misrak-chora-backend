@@ -177,30 +177,16 @@ def is_in_scope_query(
     query: str,
     previous_user_query: str = "",
 ) -> bool:
-    if is_explicitly_blocked_topic(query):
-        return False
-    if is_health_related_query(query) or is_app_info_query(query):
-        return True
-    return bool(
-        previous_user_query
-        and not is_explicitly_blocked_topic(previous_user_query)
-        and (
-            is_health_related_query(previous_user_query)
-            or is_app_info_query(previous_user_query)
-        )
-        and _is_contextual_follow_up(query)
-    )
+    return bool((query or "").strip()) and not is_explicitly_blocked_topic(query)
 
 
 def scope_refusal(lang: str) -> str:
     if lang == "am":
         return (
-            "ይህ ስርዓት ስለ ጤናና ሕክምና ወይም በአፑ ውስጥ ስለተመዘገበ መረጃ ብቻ ይመልሳል። "
-            "እባክዎ በእነዚህ ርዕሶች ላይ ይጠይቁ።"
+            "ይህ ርዕስ በዚህ ስርዓት ውስጥ አይፈቀድም። ሌላ ደህንነቱ የተጠበቀ ጥያቄ ይጠይቁ።"
         )
     return (
-        "I can only help with health and medical questions or information stored in this app. "
-        "Please ask about one of those topics."
+        "This topic is not permitted in this system. Please ask another safe question."
     )
 
 
@@ -209,11 +195,11 @@ def blocked_topic_refusal(lang: str) -> str:
         return (
             "ይቅርታ፣ ስለ ወታደራዊ፣ ሃይማኖታዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
             "መመለስ አልተፈቀደልኝም። በዚህ ርዕስ ላይ ውይይቱን እቋርጣለሁ፤ "
-            "ስለ ጤና ወይም በአፑ ውስጥ ስለተመዘገበ መረጃ መጠየቅ ይችላሉ።"
+            "ሌላ ደህንነቱ የተጠበቀ ርዕስ መጠየቅ ይችላሉ።"
         )
     return (
         "Sorry, I’m not permitted to answer military, religious, political, sexual, or racist "
-        "questions. I’ll stop this topic here; you can ask about health or information stored in the app."
+        "questions. I’ll stop this topic here; you can ask about another safe topic."
     )
 
 

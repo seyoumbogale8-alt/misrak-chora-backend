@@ -15,14 +15,29 @@ _APP_SERVICES_EN = (
 )
 
 HOSPITAL_SERVICES_AM = (
-    f"{_APP_SERVICES_AM} የሆስፒታሉ ሙሉ የሕክምና ክፍሎችና አገልግሎቶች ዝርዝር "
-    "በአፑ ውስጥ አልተመዘገበም፤ ስለዚህ አልገምትም። ሙሉውን ዝርዝር በቀጥታ "
-    f"በሆስፒታሉ {HOSPITAL_LOCATION_AM} ያረጋግጡ።"
+    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል ሙሉ የሕክምና ክፍሎችና አገልግሎቶች ዝርዝር "
+    f"በአፑ ውስጥ የለም። ከመሄድዎ በፊት {HOSPITAL_PHONE} ላይ ደውለው "
+    "የሚፈልጉት አገልግሎት መኖሩን ያረጋግጡ።"
 )
 HOSPITAL_SERVICES_EN = (
-    f"{_APP_SERVICES_EN} The app does not contain the hospital's complete clinical "
-    "department and service list, so I won't guess. Please confirm the full list "
-    f"directly with the hospital at {HOSPITAL_LOCATION_EN}."
+    "The app does not contain East Command Level 3 Hospital's complete clinical "
+    f"department and service list. Call {HOSPITAL_PHONE} before visiting to confirm "
+    "whether the service you need is available."
+)
+
+HOSPITAL_RECOMMENDATION_AM = (
+    "ድሬዳዋ ውስጥ ሕክምና እየፈለጉ ከሆነ፣ የምስራቅ ዕዝ ደረጃ 3 ሆስፒታልን "
+    "እንደ አካባቢያዊ አማራጭ መጎብኘት ይችላሉ። ሆስፒታሉ ኩባ ካምፕ ይገኛል፤ "
+    f"ከመሄድዎ በፊት {HOSPITAL_PHONE} ላይ ደውለው የሚፈልጉት አገልግሎት "
+    "መኖሩን ያረጋግጡ፤ ሙሉ የአገልግሎት ዝርዝሩ በአፑ ውስጥ አልተመዘገበም። "
+    "ምልክቶችዎ ከባድ ወይም በፍጥነት እየባሱ ከሆነ ወደ ቅርብ ድንገተኛ ክፍል ወዲያውኑ ይሂዱ።"
+)
+HOSPITAL_RECOMMENDATION_EN = (
+    "If you are looking for care in Dire Dawa, East Command Level 3 Hospital is a "
+    f"local option at Koba Camp. Call {HOSPITAL_PHONE} before visiting to confirm "
+    "whether the service you need is available; the app does not contain the full "
+    "hospital service list. If your symptoms are severe or rapidly worsening, go "
+    "to the nearest emergency department now."
 )
 
 HOSPITAL_PRICE_AM = (
@@ -85,7 +100,39 @@ _LOCATION_TERMS = ("address", "location", "located", "where", "phone", "contact"
 _SERVICE_TERMS = ("service", "department", "clinic", "treat", "treatment", "offer", "provide", "ambulance", "emergency", "አገልግሎት", "ክፍል", "ሕክምና", "ይሰጣል")
 
 
+def is_hospital_recommendation_query(query: str, context: str = "") -> bool:
+    text = f"{query} {context}".lower()
+    has_dire_dawa = any(term in text for term in ("ድሬዳዋ", "ድሬደዋ", "dire dawa"))
+    asks_where = any(
+        term in text
+        for term in (
+            "where",
+            "which hospital",
+            "what hospital",
+            "recommend",
+            "best",
+            "good hospital",
+            "should i go",
+            "የት",
+            "ወዴት",
+            "ብሄድ",
+            "ሄድ",
+            "ጥሩ",
+        )
+    )
+    asks_for_care = any(
+        term in text
+        for term in (
+            "hospital", "clinic", "treat", "medical care", "care",
+            "ሆስፒታ", "ክሊኒክ", "ህክምና", "ሕክምና",
+        )
+    )
+    return has_dire_dawa and asks_where and asks_for_care
+
+
 def is_hospital_info_query(query: str, context: str = "") -> bool:
+    if is_hospital_recommendation_query(query, context):
+        return True
     text = f"{query} {context}".lower()
     current = (query or "").lower()
     has_hospital = any(term in text for term in _HOSPITAL_TERMS)
@@ -93,8 +140,10 @@ def is_hospital_info_query(query: str, context: str = "") -> bool:
     return has_hospital and asks_info
 
 
-def hospital_info_answer(query: str, lang: str) -> str:
+def hospital_info_answer(query: str, lang: str, context: str = "") -> str:
     text = (query or "").lower()
+    if is_hospital_recommendation_query(query, context):
+        return HOSPITAL_RECOMMENDATION_AM if lang == "am" else HOSPITAL_RECOMMENDATION_EN
     if any(term in text for term in _PRICE_TERMS):
         return HOSPITAL_PRICE_AM if lang == "am" else HOSPITAL_PRICE_EN
     if any(term in text for term in _SERVICE_TERMS):

@@ -1,7 +1,7 @@
 import unittest
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
@@ -23,8 +23,11 @@ from hospital_info import (
     HOSPITAL_LOCATION_INFO_AM,
     HOSPITAL_PRICE_AM,
     HOSPITAL_SERVICES_AM,
+    HOSPITAL_RECOMMENDATION_AM,
+    HOSPITAL_RECOMMENDATION_EN,
     hospital_info_answer,
     is_hospital_info_query,
+    is_hospital_recommendation_query,
 )
 
 
@@ -68,22 +71,23 @@ class ChatGuardrailTests(unittest.TestCase):
             is_response_language_consistent("Malaria ወባ", "en")
         )
 
-    def test_health_and_app_questions_are_allowed_but_unrelated_questions_are_not(self):
+    def test_safe_general_questions_are_allowed_and_restricted_topics_are_not(self):
         self.assertTrue(is_health_related_query("What are malaria symptoms?"))
         self.assertTrue(is_health_related_query("ራስ ምታት አለኝ"))
         self.assertTrue(is_in_scope_query("What should I do about a fever?"))
-        self.assertFalse(is_in_scope_query("How do I repair a bicycle?"))
+        self.assertTrue(is_in_scope_query("How do I repair a bicycle?"))
+        self.assertTrue(is_in_scope_query("What is the capital of Ethiopia?"))
         self.assertFalse(is_in_scope_query("What is the election result?"))
 
-    def test_follow_up_only_inherits_a_valid_health_topic(self):
+    def test_safe_follow_ups_remain_allowed_and_blocked_history_is_sanitized(self):
         self.assertTrue(
             is_in_scope_query("It started yesterday", "I have a fever")
         )
         self.assertTrue(is_in_scope_query("How long?", "I have a fever"))
-        self.assertFalse(
+        self.assertTrue(
             is_in_scope_query("How do I repair a bicycle?", "I have a fever")
         )
-        self.assertFalse(
+        self.assertTrue(
             is_in_scope_query("Continue", "Tell me about the election")
         )
 
@@ -118,9 +122,35 @@ class HospitalInfoTests(unittest.TestCase):
 
     def test_service_answer_discloses_missing_clinical_service_list(self):
         answer = hospital_info_answer("What services does the hospital offer?", "en")
-        self.assertIn("offline medical handbook", answer)
-        self.assertIn("does not contain the hospital's complete clinical", answer)
+        self.assertIn("does not contain East Command Level 3 Hospital's", answer)
+        self.assertIn("complete clinical", answer)
+        self.assertIn("0252115095", answer)
+        self.assertNotIn("offline medical handbook", answer)
         self.assertNotIn("surgery department", answer)
+
+    def test_dire_dawa_care_recommendation_is_warm_and_uses_verified_facts(self):
+        examples = (
+            (
+                "ድሬዳዋ ነኝ የት ሆስፒታል ብሄድ ጥሩ ህክምና አገኛለው?",
+                "am",
+                HOSPITAL_RECOMMENDATION_AM,
+                "ኩባ ካምፕ",
+            ),
+            (
+                "I'm in Dire Dawa. Which hospital should I go to for treatment?",
+                "en",
+                HOSPITAL_RECOMMENDATION_EN,
+                "Koba Camp",
+            ),
+        )
+        for question, lang, expected, location in examples:
+            with self.subTest(question=question):
+                self.assertTrue(is_hospital_recommendation_query(question))
+                self.assertTrue(is_hospital_info_query(question))
+                answer = hospital_info_answer(question, lang)
+                self.assertEqual(answer, expected)
+                self.assertIn(location, answer)
+                self.assertIn("0252115095", answer)
 
     def test_medical_question_about_going_to_a_hospital_is_not_hospital_info(self):
         self.assertFalse(
@@ -133,18 +163,60 @@ class BackendRouteTests(unittest.TestCase):
         main.app.testing = True
         self.client = main.app.test_client()
 
-    def test_unrelated_query_is_refused_even_when_search_returns_a_match(self):
-        fake_match = {"name": "Malaria", "code": "1A00"}
-        with patch.object(main, "search_all_kb", return_value=([fake_match], [])):
+    def test_safe_general_query_reaches_assistant_without_medical_search(self):
+        with patch.object(main, "search_all_kb") as search, patch.object(
+            main, "call_gemini_chat", return_value="Check the tire pressure first."
+        ) as gemini:
             response = self.client.post(
                 "/api/ask",
                 json={"question": "How do I repair a bicycle?"},
             )
 
         payload = response.get_json()
-        self.assertEqual(payload["source"], "scope_guardrail")
-        self.assertIn("only help with health", payload["answer"])
+        self.assertEqual(payload["source"], "gemini_assistant")
+        self.assertEqual(payload["answer"], "Check the tire pressure first.")
         self.assertEqual(payload["matches"], [])
+        search.assert_not_called()
+        gemini.assert_called_once()
+
+    def test_gemini_prompt_allows_general_questions_and_keeps_restrictions(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "candidates": [
+                {"content": {"parts": [{"text": "Here is a useful answer."}]}}
+            ]
+        }
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), patch.object(
+            main.requests, "post", return_value=response
+        ) as post:
+            answer = main.call_gemini_chat(
+                query="How do I repair a bicycle?",
+                history=[],
+                matches=[],
+                lang="en",
+            )
+
+        prompt = post.call_args.kwargs["json"]["systemInstruction"]["parts"][0]["text"]
+        self.assertEqual(answer, "Here is a useful answer.")
+        self.assertIn("Answer safe general questions", prompt)
+        self.assertIn("Do not answer military, religious, political", prompt)
+        self.assertIn("Do not invent app versions", prompt)
+
+    def test_general_query_without_gemini_reports_service_unavailable(self):
+        with patch.object(main, "search_all_kb") as search, patch.object(
+            main, "call_gemini_chat", return_value=""
+        ):
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "What is the capital of Ethiopia?"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "assistant_unavailable")
+        self.assertIn("general answer service", payload["answer"])
+        self.assertNotIn("symptom", payload["answer"].lower())
+        self.assertEqual(payload["matches"], [])
+        search.assert_not_called()
 
     def test_blocked_topic_is_refused_before_medical_search_even_when_mixed(self):
         with patch.object(main, "search_all_kb") as search, patch.object(
@@ -351,6 +423,34 @@ class BackendRouteTests(unittest.TestCase):
         answer = chat_response.get_json()["answer"]
         self.assertIn("Koba Camp, Dire Dawa", answer)
         self.assertNotIn("Harar", answer)
+
+    def test_dire_dawa_recommendation_route_returns_local_hospital_facts(self):
+        examples = (
+            (
+                "ድሬዳዋ ነኝ የት ሆስፒታል ብሄድ ጥሩ ህክምና አገኛለው?",
+                "ኩባ ካምፕ",
+            ),
+            (
+                "I'm in Dire Dawa. Which hospital should I go to for treatment?",
+                "Koba Camp",
+            ),
+        )
+        for question, location in examples:
+            with self.subTest(question=question):
+                with patch.object(main, "search_all_kb") as search, patch.object(
+                    main, "call_gemini_chat"
+                ) as gemini:
+                    response = self.client.post(
+                        "/api/ask",
+                        json={"question": question},
+                    )
+
+                payload = response.get_json()
+                self.assertEqual(payload["source"], "hospital_information")
+                self.assertIn(location, payload["answer"])
+                self.assertIn("0252115095", payload["answer"])
+                search.assert_not_called()
+                gemini.assert_not_called()
 
     def test_internal_error_is_not_reported_as_a_scope_refusal(self):
         with patch.object(
