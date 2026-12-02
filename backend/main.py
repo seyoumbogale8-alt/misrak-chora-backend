@@ -833,6 +833,105 @@ def get_greeting_response(query: str, lang: str):
     return None
 
 
+def is_breathing_related_pain_query(query: str) -> bool:
+    normalized = _normalize_text(query)
+    has_pain = any(
+        term in normalized
+        for term in [
+            "pain",
+            "hurts",
+            "ache",
+            "ህመም",
+            "ሕመም",
+            "ውጋት",
+            "ያመኛል",
+            "ይሰማኛል",
+        ]
+    )
+    has_breathing = any(
+        term in normalized
+        for term in [
+            "breath",
+            "breathe",
+            "breathing",
+            "inhale",
+            "inhaling",
+            "inhalation",
+            "inspiration",
+            "አየር ወደ ውስጥ",
+            "ሳስገባ",
+            "ስተነፍስ",
+            "ስትተነፍስ",
+            "ስትተነፍሱ",
+            "ትንፋሽ",
+            "መተንፈስ",
+        ]
+    )
+    return has_pain and has_breathing
+
+
+def simple_yes_no_response(query: str):
+    tokens = re.findall(r"[a-z0-9\u1200-\u137f]+", _normalize_text(query))
+    if not tokens:
+        return None
+    if tokens[0] in {"አዎ", "አዎን", "አለ", "አለኝ", "awo", "yes"}:
+        return True
+    if tokens[0] in {"የለም", "የለኝም", "አይ", "yelem", "no"}:
+        return False
+    return None
+
+
+def breathing_related_pain_guidance(lang: str) -> str:
+    if lang == "en":
+        return (
+            "I’m sorry you’re experiencing pain when breathing in. It can have several causes, "
+            "and I can’t diagnose the cause from this symptom alone. Seek emergency care now if "
+            "you have severe trouble breathing, sudden or severe chest pain, fainting, blue lips, "
+            "or cough up blood. If none of these are present but the pain is new, persistent, or "
+            "getting worse, please get checked by a health professional today. Where exactly is "
+            "the pain, when did it start, and are you short of breath right now?"
+        )
+    return (
+        "አየር ወደ ውስጥ ሲያስገቡ ሕመም መሰማቱ አሳሳቢ ሊሆን ይችላል፤ ከጡንቻ መወጠር እስከ የሳንባ "
+        "ወይም የልብ አካባቢ ችግር ድረስ ብዙ መንስኤዎች አሉ፣ ከዚህ ምልክት ብቻ ግን መንስኤውን "
+        "መወሰን አይቻልም። ከባድ የትንፋሽ እጥረት፣ ድንገተኛ ወይም ከባድ የደረት ሕመም፣ ራስ መሳት፣ "
+        "ከንፈር መሰማያዊ መሆን ወይም ደም ማሳል ካለ አሁኑኑ የአስቸኳይ ሕክምና እርዳታ ይፈልጉ "
+        "ወይም ወደ ቅርብ ሆስፒታል ይሂዱ። እነዚህ ከሌሉም ሕመሙ አዲስ ከሆነ፣ ከቀጠለ ወይም "
+        "እየባሰ ከሄደ ዛሬውኑ በጤና ባለሙያ ይመርመሩ። ሕመሙ የት አካባቢ ነው እና መቼ ጀመረ? "
+        "ሕመሙ የት አካባቢ ነው እና መቼ ጀመረ? አሁን የትንፋሽ ማጠር አለ?"
+    )
+
+
+def breathing_pain_follow_up_guidance(has_shortness_of_breath: bool, lang: str) -> str:
+    if lang == "en":
+        if has_shortness_of_breath:
+            return (
+                "Because you’re short of breath as well as having pain when breathing in, please "
+                "seek urgent medical care now. Ask someone nearby to help you get to the nearest "
+                "hospital; if breathing is severe or worsening, contact local emergency services. "
+                "When did this start?"
+            )
+        return (
+            "It’s reassuring that you’re not short of breath, but pain when breathing in can still "
+            "need medical assessment. If it is new, persistent, or worsening, please get checked "
+            "today. Seek emergency care if you develop trouble breathing, sudden severe chest pain, "
+            "fainting, blue lips, or cough up blood. Where exactly is the pain, and when did it start?"
+        )
+    if has_shortness_of_breath:
+        return (
+            "የትንፋሽ ማጠር ከአየር ሲያስገቡ ከሚሰማው ሕመም ጋር መኖሩ አስቸኳይ ምርመራ "
+            "ያስፈልገዋል። አሁኑኑ በአቅራቢያዎ ካለ ሰው እርዳታ ጠይቀው ወደ ቅርብ ሆስፒታል "
+            "ይሂዱ፤ የትንፋሽ ችግሩ ከባድ ወይም እየባሰ ከሄደ የአስቸኳይ እርዳታ ይጠሩ። "
+            "ይህ ሁኔታ መቼ ጀመረ?"
+        )
+    return (
+        "የትንፋሽ ማጠር አለመኖሩ ጥሩ ነው። ሆኖም በአየር ሲያስገቡ የሚሰማው ሕመም "
+        "አዲስ ከሆነ፣ ከቀጠለ ወይም እየባሰ ከሄደ ዛሬ በጤና ባለሙያ ይመርመሩ። "
+        "የትንፋሽ ችግር፣ ድንገተኛ ከባድ የደረት ሕመም፣ ራስ መሳት፣ ከንፈር መሰማያዊ መሆን "
+        "ወይም ደም ማሳል ከተከሰተ አስቸኳይ እርዳታ ይፈልጉ። ሕመሙ የት አካባቢ ነው እና መቼ ጀመረ?"
+    )
+
+
 def looks_like_typo_or_unclear(query: str, lang: str) -> bool:
     cleaned = clean_plain_text(query).strip()
     if len(cleaned) <= 1:
@@ -1110,15 +1209,42 @@ def _build_conversational_amharic_guidance(
     prev_comb = " ".join(user_prev[:-1] if user_prev and user_prev[-1] == clean_q else user_prev).lower()
     full_ctx = f"{prev_comb} {comb_l}".strip()
 
-    is_yes = q_norm in {"አዎ", "አዎን", "አለ", "አለኝ", "ይጨምራል", "awo", "yes"}
-    is_no = q_norm in {"የለም", "የለኝም", "አይጨምርም", "yelem", "no"}
-    worse_breathing = any(k in full_ctx for k in ["ትንፋሽ", "ትኩሳት", "breathing", "fever"]) and is_yes
-    worse_on_breath = any(k in full_ctx for k in ["ስትተነፍስ", "ስትተነፍሱ", "መተንፈስ", "ውጋት", "ልቤን"]) and is_yes
+    response_tokens = set(re.findall(r"[a-z0-9\u1200-\u137f]+", q_norm))
+    is_yes = bool(response_tokens & {"አዎ", "አዎን", "አለ", "አለኝ", "ይጨምራል", "awo", "yes"})
+    is_no = bool(response_tokens & {"የለም", "የለኝም", "አይጨምርም", "yelem", "no"})
+    has_breathing_pain = is_breathing_related_pain_query(full_ctx)
+    worse_breathing = (
+        any(k in full_ctx for k in ["ትንፋሽ", "ትኩሳት", "breathing", "fever"])
+        or has_breathing_pain
+    ) and is_yes
+    worse_on_breath = any(
+        k in full_ctx
+        for k in [
+            "ስትተነፍስ",
+            "ስትተነፍሱ",
+            "መተንፈስ",
+            "አየር ወደ ውስጥ",
+            "ሳስገባ",
+            "ውጋት",
+            "ልቤን",
+        ]
+    ) and is_yes
     no_help_or_transport = any(k in prev_comb for k in ["ሆስፒታል", "መጓጓዣ", "የሚረዳዎት", "ትንፋሽ", "ትኩሳት"]) and is_no
 
     has_heart_or_stab = any(k in full_ctx for k in ["ልቤን", "ልብ", "ውጋት", "ደረቴ", "ደረት"])
     has_dry_cough = any(k in full_ctx for k in ["ደረቅ ሳል", "ሳል", "ያስለኛል", "cough"])
-    has_breath_change = any(k in full_ctx for k in ["ስትተነፍሱ", "ስትተነፍስ", "ትንፋሽ", "breathing"])
+    has_breath_change = any(
+        k in full_ctx
+        for k in ["ስትተነፍሱ", "ስትተነፍስ", "ትንፋሽ", "breathing", "ሳስገባ", "አየር ወደ ውስጥ"]
+    ) or has_breathing_pain
+
+    if is_no and is_breathing_related_pain_query(prev_comb):
+        return (
+            "የትንፋሽ ማጠር አለመኖሩ ጥሩ ነው። ሆኖም በአየር ሲያስገቡ የሚሰማው ሕመም "
+            "አዲስ ከሆነ፣ ከቀጠለ ወይም እየባሰ ከሄደ ዛሬ በጤና ባለሙያ ይመርመሩ። "
+            "ሕመሙ ከባድ ከሆነ፣ ራስ መሳት ወይም ደም ማሳል ከተከሰተ አስቸኳይ እርዳታ ይፈልጉ። "
+            "ሕመሙ በደረት የት አካባቢ ነው እና መቼ ጀመረ?"
+        )
 
     if no_help_or_transport:
         meaning = (
@@ -1953,15 +2079,45 @@ def ask_medical_ai():
         previous_user_queries = _extract_user_history(safe_history)
         previous_user_query = previous_user_queries[-1] if previous_user_queries else ""
         is_exact_icd_code = q_lower.strip() in ICD11_CODE_SET
-        if not is_exact_icd_code and not is_in_scope_query(
-            raw_query,
-            previous_user_query=previous_user_query,
+        simple_response = simple_yes_no_response(raw_query)
+        is_breathing_pain_follow_up = (
+            is_breathing_related_pain_query(previous_user_query)
+            and simple_response is not None
+        )
+        if (
+            not is_exact_icd_code
+            and not is_breathing_pain_follow_up
+            and not is_in_scope_query(
+                raw_query,
+                previous_user_query=previous_user_query,
+            )
         ):
             return jsonify(
                 {
                     "answer": clean_plain_text(scope_refusal(lang)),
                     "matches": [],
                     "source": "scope_guardrail",
+                }
+            )
+
+        if is_breathing_pain_follow_up:
+            return jsonify(
+                {
+                    "answer": breathing_pain_follow_up_guidance(
+                        has_shortness_of_breath=bool(simple_response),
+                        lang=lang,
+                    ),
+                    "matches": [],
+                    "source": "symptom_triage",
+                }
+            )
+
+        if is_breathing_related_pain_query(raw_query):
+            return jsonify(
+                {
+                    "answer": breathing_related_pain_guidance(lang),
+                    "matches": [],
+                    "source": "symptom_triage",
                 }
             )
 

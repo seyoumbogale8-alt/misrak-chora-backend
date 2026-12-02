@@ -285,6 +285,53 @@ class BackendRouteTests(unittest.TestCase):
         self.assertEqual(payload["answer"], "The respiratory system moves air.")
         gemini.assert_called_once()
 
+    def test_pain_when_breathing_in_gets_language_matched_safety_triage(self):
+        examples = (
+            ("አየር ወደ ውስጥ ሳስገባ ህመም ይሰማኛል", "am", "ትንፋሽ"),
+            ("I feel pain when I breathe in.", "en", "short of breath"),
+        )
+        for question, language, safety_sign in examples:
+            with self.subTest(question=question):
+                with patch.object(main, "search_all_kb") as search, patch.object(
+                    main, "call_gemini_chat"
+                ) as gemini:
+                    response = self.client.post(
+                        "/api/ask",
+                        json={"question": question},
+                    )
+
+                payload = response.get_json()
+                self.assertEqual(payload["source"], "symptom_triage")
+                self.assertIn(safety_sign, payload["answer"])
+                self.assertTrue(
+                    is_response_language_consistent(payload["answer"], language)
+                )
+                search.assert_not_called()
+                gemini.assert_not_called()
+
+    def test_follow_up_to_breathing_pain_triggers_appropriate_triage(self):
+        question = "አየር ወደ ውስጥ ሳስገባ ህመም ይሰማኛል"
+        history = [{"sender": "user", "text": question}]
+        for answer, expected in (
+            ("የለም", "አለመኖሩ"),
+            ("አዎ", "ወደ ቅርብ ሆስፒታል"),
+        ):
+            with self.subTest(answer=answer):
+                with patch.object(main, "search_all_kb", return_value=([], [])), patch.object(
+                    main, "call_gemini_chat", return_value=""
+                ):
+                    response = self.client.post(
+                        "/api/ask",
+                        json={"question": answer, "history": history},
+                    )
+
+                payload = response.get_json()
+                self.assertEqual(payload["source"], "symptom_triage")
+                self.assertIn(expected, payload["answer"])
+                self.assertTrue(
+                    is_response_language_consistent(payload["answer"], "am")
+                )
+
     def test_hospital_location_api_and_chat_use_koba_camp(self):
         info_response = self.client.get("/api/hospital-info")
         info = info_response.get_json()
