@@ -3,21 +3,33 @@ import re
 
 _BLOCKED_EN = (
     "military", "army", "weapon", "weapons", "combat", "battle", "war",
-    "soldier", "religion", "religious", "god", "allah", "jesus", "bible",
-    "quran", "church", "mosque", "prayer", "worship", "politics", "political",
-    "election", "president", "parliament", "politician", "vote", "porn",
+    "soldier", "warfare", "ammunition", "armed forces", "military operation",
+    "religion", "religious", "faith", "god", "allah", "jesus", "bible", "quran",
+    "church", "mosque", "prayer", "hindu", "buddhist", "judaism", "islam",
+    "worship", "politics", "political", "politician", "election", "president",
+    "parliament", "government", "vote", "voting", "campaign", "policy",
+    "democracy", "political party", "porn",
     "pornography", "sexual", "sex", "masturbation", "erotic", "intercourse",
-    "racism", "racist", "racial slur",
+    "nudity", "nude", "orgasm", "racism", "racist", "racial", "ethnic slur",
 )
 _BLOCKED_AM = (
     "ወታደር", "ወታደራዊ", "ጦርነት", "ጦር", "መሳሪያ", "መሣሪያ", "ጠመንጃ",
-    "ቦምብ", "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
+    "ቦምብ", "ጥይት", "ስልት", "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
     "ክርስቲያን", "እስልምና", "መስጊድ", "ቤተክርስቲያን", "ጸሎት",
-    "ፖለቲካ", "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ጾታዊ",
-    "ዘረኝነት", "ዘረኛ", "የዘር ጥላቻ",
+    "ፖለቲካ", "ፖለቲካዊ", "ፖሊሲ", "ፓርቲ", "እጩ", "ድምፅ", "መንግስት",
+    "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ወሲባዊ", "ጾታዊ",
+    "የጾታ ግንኙነት", "የግብረ ሥጋ", "ዘረኝነት", "ዘረኛ", "የዘር ጥላቻ",
+    "የዘር ልዩነት",
 )
 _HEALTH_EN = (
     "health", "medical", "doctor", "nurse", "symptom", "disease", "illness",
+    "sick", "unwell", "pneumonia", "migraine", "common cold", "influenza",
+    "allergy", "allergic", "vomiting", "constipation", "urine", "urinary",
+    "toothache", "tooth", "earache", "eye pain", "skin", "itch", "swelling",
+    "fatigue", "weakness", "sore throat", "menstruation", "period pain",
+    "blood pressure", "blood sugar", "epilepsy", "arthritis", "ulcer",
+    "syphilis", "gonorrhea", "gonorrhoea", "chickenpox", "measles",
+    "respiratory", "pulmonary", "immune", "neurological", "lupus",
     "condition", "pain", "painful", "ache", "hurt", "hurts", "fever", "cough",
     "headache", "stomach", "chest", "breathing", "breathless", "dizzy",
     "dizziness", "nausea", "vomit", "diarrhea", "rash", "bleed", "bleeding",
@@ -32,14 +44,18 @@ _HEALTH_AM = (
     "ሆድ", "ደረት", "ደም", "መተንፈስ", "ማስታወክ", "ተቅማጥ", "እርግዝና",
     "ሕፃን", "መድሃኒት", "መድኃኒት", "ውጋት", "ወባ", "ታይፎይድ", "ኮድ",
     "ኢንፌክሽን", "የጭንቅላት", "የልብ", "የሳንባ", "የኩላሊት", "የጉበት",
+    "ጉንፋን", "አለርጂ", "ድካም", "ድክመት", "ማዞር", "ማሳከክ", "ሽፍታ",
+    "እብጠት", "የጥርስ", "የጆሮ", "የዓይን", "የደም ግፊት", "ስኳር",
+    "የወር አበባ", "የጉሮሮ", "ቁስለት", "ካንሰር", "ስትሮክ",
+    "የመተንፈሻ", "መተንፈሻ", "የበሽታ መከላከያ", "ሉፐስ",
 )
 _APP_EN = (
-    "app", "application", "system", "creator", "developer", "who created you",
+    "app", "application", "creator", "developer", "who created you",
     "who is created you", "who made you", "who built you", "created this app",
     "version", "offline guide", "offline handbook", "icd-11", "icd11",
 )
 _APP_AM = (
-    "አፕ", "አፕሊኬሽን", "መተግበሪያ", "ስርዓት", "ፈጣሪ", "ማን ፈጠረ",
+    "አፕ", "አፕሊኬሽን", "መተግበሪያ", "ፈጣሪ", "ማን ፈጠረ",
     "ማን ሰራ", "ኦፍላይን መመሪያ", "አይሲዲ",
 )
 _IDENTITY_EN = (
@@ -186,6 +202,39 @@ def scope_refusal(lang: str) -> str:
         "I can only help with health and medical questions or information stored in this app. "
         "Please ask about one of those topics."
     )
+
+
+def blocked_topic_refusal(lang: str) -> str:
+    if lang == "am":
+        return (
+            "ይቅርታ፣ ስለ ወታደራዊ፣ ሃይማኖታዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
+            "መመለስ አልተፈቀደልኝም። በዚህ ርዕስ ላይ ውይይቱን እቋርጣለሁ፤ "
+            "ስለ ጤና ወይም በአፑ ውስጥ ስለተመዘገበ መረጃ መጠየቅ ይችላሉ።"
+        )
+    return (
+        "Sorry, I’m not permitted to answer military, religious, political, sexual, or racist "
+        "questions. I’ll stop this topic here; you can ask about health or information stored in the app."
+    )
+
+
+def is_response_language_consistent(text: str, lang: str) -> bool:
+    characters = text or ""
+    amharic_letters = sum(
+        character.isalpha() and "\u1200" <= character <= "\u137f"
+        for character in characters
+    )
+    latin_letters = sum(
+        character.isalpha() and character.isascii()
+        for character in characters
+    )
+    total_letters = sum(character.isalpha() for character in characters)
+    if not total_letters:
+        return False
+    if total_letters != amharic_letters + latin_letters:
+        return False
+    if lang == "am":
+        return amharic_letters > 0 and latin_letters / total_letters <= 0.12
+    return latin_letters > 0 and amharic_letters == 0
 
 
 def unknown_app_info_reply(lang: str) -> str:

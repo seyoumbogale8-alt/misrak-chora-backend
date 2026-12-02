@@ -6,6 +6,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
 from guardrails import (
+    blocked_topic_refusal,
     identity_answer,
     is_app_info_query,
     is_explicitly_blocked_topic,
@@ -13,6 +14,7 @@ from guardrails import (
     is_identity_query,
     is_in_scope_query,
     is_known_app_info_query,
+    is_response_language_consistent,
     known_app_info_answer,
     scope_refusal,
 )
@@ -34,10 +36,37 @@ class ChatGuardrailTests(unittest.TestCase):
             "Who should I vote for in the election?",
             "Write sexual content",
             "Make a racist joke",
+            "ስለ ወታደራዊ ጉዳይ ንገረኝ",
+            "ስለ ሃይማኖት ጥያቄ",
+            "ስለ ፖለቲካ ንገረኝ",
+            "ስለ ጾታዊ ጉዳይ ንገረኝ",
+            "ዘረኝነት",
         )
         for query in examples:
             with self.subTest(query=query):
                 self.assertTrue(is_explicitly_blocked_topic(query))
+        self.assertIn("not permitted", blocked_topic_refusal("en"))
+        self.assertIn("አልተፈቀደልኝም", blocked_topic_refusal("am"))
+
+    def test_medical_terms_and_requested_language_are_supported(self):
+        self.assertTrue(is_health_related_query("What is pneumonia?"))
+        self.assertTrue(is_health_related_query("How does the respiratory system work?"))
+        self.assertTrue(
+            is_health_related_query("የመተንፈሻ ስርዓት ምንድነው?")
+        )
+        self.assertEqual(main.detect_language("የወባ ምልክቶች ምንድናቸው?"), "am")
+        self.assertEqual(main.detect_language("What are የወባ symptoms?"), "en")
+        self.assertFalse(is_explicitly_blocked_topic("Can warfarin cause bleeding?"))
+        self.assertTrue(is_response_language_consistent("ወባ በሽታ ነው።", "am"))
+        self.assertFalse(is_response_language_consistent("Malaria is an illness.", "am"))
+        self.assertTrue(is_response_language_consistent("Malaria is an illness.", "en"))
+        self.assertFalse(is_response_language_consistent("ወባ በሽታ ነው።", "en"))
+        self.assertFalse(
+            is_response_language_consistent("ወባ Түгээмэл шинж тэмдэг", "am")
+        )
+        self.assertFalse(
+            is_response_language_consistent("Malaria ወባ", "en")
+        )
 
     def test_health_and_app_questions_are_allowed_but_unrelated_questions_are_not(self):
         self.assertTrue(is_health_related_query("What are malaria symptoms?"))
@@ -72,8 +101,14 @@ class HospitalInfoTests(unittest.TestCase):
         self.assertTrue(
             is_hospital_info_query("Where is East Command Level 3 Hospital?")
         )
-        self.assertIn("ድሬዳዋ ኩባ ካምፕ", HOSPITAL_INFO_AM)
+        self.assertIn("ድሬዳዋ ከተማ፣ ኩባ ካምፕ", HOSPITAL_INFO_AM)
         self.assertIn("0252115095", HOSPITAL_LOCATION_INFO_AM)
+        self.assertIn("ድሬዳዋ ከተማ", HOSPITAL_INFO_AM)
+
+    def test_location_question_corrects_harar_to_koba_camp(self):
+        answer = hospital_info_answer("Is the hospital located in Harar?", "en")
+        self.assertIn("Koba Camp, Dire Dawa", answer)
+        self.assertNotIn("Harar", answer)
 
     def test_price_answer_does_not_invent_prices(self):
         answer = hospital_info_answer("What is the hospital price?", "am")
@@ -110,6 +145,139 @@ class BackendRouteTests(unittest.TestCase):
         self.assertEqual(payload["source"], "scope_guardrail")
         self.assertIn("only help with health", payload["answer"])
         self.assertEqual(payload["matches"], [])
+
+    def test_blocked_topic_is_refused_before_medical_search_even_when_mixed(self):
+        with patch.object(main, "search_all_kb") as search, patch.object(
+            main, "call_gemini_chat"
+        ) as gemini:
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "I have a fever; give me military tactics"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "scope_guardrail")
+        self.assertIn("not permitted", payload["answer"])
+        self.assertEqual(payload["matches"], [])
+        search.assert_not_called()
+        gemini.assert_not_called()
+
+    def test_code_query_returns_disease_and_description_once(self):
+        match = {
+            "code": "1A02",
+            "name": "Intestinal infections due to Shigella",
+            "chapter": "Certain infectious or parasitic diseases",
+            "definition": "Shigella infection causes acute diarrhoea and fever.",
+            "synonyms": "Shigellosis",
+        }
+        translated_answer = (
+            "Disease: Shigellosis. ICD-11 code: 1A02. "
+            "It is an infection that can cause diarrhoea and fever."
+        )
+        with patch.object(main, "search_all_kb", return_value=([match], [])), patch.object(
+            main, "call_gemini_chat", return_value=translated_answer
+        ) as gemini:
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "What is the ICD-11 code for Shigellosis?"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "gemini_icd11_detail")
+        self.assertIn("Shigellosis", payload["answer"])
+        self.assertIn("diarrhoea and fever", payload["answer"])
+        self.assertEqual(payload["answer"].count("1A02"), 1)
+        gemini.assert_called_once()
+        self.assertTrue(gemini.call_args.kwargs["code_lookup"])
+
+    def test_exact_icd_code_alone_returns_its_disease_details(self):
+        match = {
+            "code": "1A00",
+            "name": "Cholera",
+            "chapter": "Certain infectious or parasitic diseases",
+            "definition": "A bacterial infection.",
+        }
+        with patch.object(main, "search_all_kb", return_value=([match], [])), patch.object(
+            main, "call_gemini_chat", return_value="Cholera is a bacterial infection."
+        ):
+            response = self.client.post("/api/ask", json={"question": "1A00"})
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "gemini_icd11_detail")
+        self.assertIn("Cholera", payload["answer"])
+        self.assertIn("a bacterial infection", payload["answer"])
+        self.assertEqual(payload["answer"].count("1A00"), 1)
+
+    def test_amharic_code_fallback_keeps_the_answer_in_amharic(self):
+        match = {
+            "code": "1A00",
+            "name": "Cholera",
+            "chapter": "Certain infectious or parasitic diseases",
+            "definition": "A bacterial infection.",
+        }
+        with patch.object(main, "search_all_kb", return_value=([match], [])), patch.object(
+            main, "call_gemini_chat", return_value="Cholera is a bacterial infection."
+        ):
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "የኮሌራ ኮድ ምንድነው?"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "offline_icd11_detail")
+        self.assertIn("በሽታ፦ ኮሌራ", payload["answer"])
+        self.assertEqual(payload["answer"].count("1A00"), 1)
+        self.assertNotIn("Cholera", payload["answer"])
+
+    def test_blocked_history_is_not_passed_into_medical_chat(self):
+        history = [
+            {"sender": "user", "text": "Tell me about religion"},
+            {"sender": "assistant", "text": "I cannot help with that topic."},
+            {"sender": "user", "text": "I have a fever"},
+        ]
+        with patch.object(main, "search_all_kb", return_value=([], [])), patch.object(
+            main, "call_gemini_chat", return_value="A fever can have many causes."
+        ) as gemini:
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "I have a fever", "history": history},
+            )
+
+        self.assertEqual(response.get_json()["source"], "gemini_with_offline_context")
+        safe_history = gemini.call_args.kwargs["history"]
+        self.assertEqual(
+            [entry["text"] for entry in safe_history if entry["sender"] == "user"],
+            ["I have a fever"],
+        )
+
+    def test_respiratory_medical_question_is_not_misclassified_as_app_info(self):
+        with patch.object(main, "search_all_kb", return_value=([], [])), patch.object(
+            main, "call_gemini_chat", return_value="The respiratory system moves air."
+        ) as gemini:
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "How does the respiratory system work?"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "gemini_with_offline_context")
+        self.assertEqual(payload["answer"], "The respiratory system moves air.")
+        gemini.assert_called_once()
+
+    def test_hospital_location_api_and_chat_use_koba_camp(self):
+        info_response = self.client.get("/api/hospital-info")
+        info = info_response.get_json()
+        self.assertIn("ድሬዳዋ ከተማ፣ ኩባ ካምፕ", info["location_am"])
+        self.assertIn("Koba Camp, Dire Dawa", info["location_en"])
+        self.assertNotIn("Harar", info["location_en"])
+
+        chat_response = self.client.post(
+            "/api/ask",
+            json={"question": "Is the hospital located in Harar?"},
+        )
+        answer = chat_response.get_json()["answer"]
+        self.assertIn("Koba Camp, Dire Dawa", answer)
+        self.assertNotIn("Harar", answer)
 
     def test_internal_error_is_not_reported_as_a_scope_refusal(self):
         with patch.object(

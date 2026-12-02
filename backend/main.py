@@ -14,6 +14,7 @@ for _p in (ROOT_DIR, BACKEND_DIR):
         sys.path.insert(0, _p)
 
 from guardrails import (
+    blocked_topic_refusal,
     identity_answer,
     is_app_info_query,
     is_explicitly_blocked_topic,
@@ -21,6 +22,7 @@ from guardrails import (
     is_identity_query,
     is_in_scope_query,
     is_known_app_info_query,
+    is_response_language_consistent,
     known_app_info_answer,
     scope_refusal,
     unknown_app_info_reply,
@@ -757,6 +759,8 @@ for _entry in ICD11_KB:
         }
     )
 
+ICD11_CODE_SET = frozenset(item["code_l"] for item in PREPARED_KB if item["code_l"])
+
 # Load the detailed Amharic disease handbook for disease-specific fallback answers.
 MEDICOOVER_KB = []
 _medicover_path = os.path.join(BACKEND_DIR, "medicover_am_diseases.json")
@@ -775,7 +779,15 @@ def clean_plain_text(text: str) -> str:
 
 
 def detect_language(text: str) -> str:
-    return "am" if re.search(r"[\u1200-\u137f]", text or "") else "en"
+    amharic_letters = sum(
+        character.isalpha() and "\u1200" <= character <= "\u137f"
+        for character in text or ""
+    )
+    latin_letters = sum(
+        character.isalpha() and character.isascii()
+        for character in text or ""
+    )
+    return "am" if amharic_letters > latin_letters else "en"
 
 
 def correct_english_typos(text: str) -> str:
@@ -876,7 +888,9 @@ def translate_disease_title(
 
 
 def detect_intent(q_lower: str) -> str:
-    if any(k in q_lower for k in ["ኮድ", "code", "icd-11", "icd11"]):
+    if q_lower.strip() in ICD11_CODE_SET or any(
+        k in q_lower for k in ["ኮድ", "code", "icd-11", "icd11"]
+    ):
         return "code"
     if any(k in q_lower for k in ["መንስኤ", "ምክንያት", "cause", "causes", "why"]):
         return "cause"
@@ -931,6 +945,35 @@ def _extract_user_history(history: list) -> list:
                 if sender == "user" and txt:
                     user_prev.append(txt)
     return user_prev
+
+
+def _sanitize_medical_history(history: list) -> list:
+    safe_history = []
+    previous_user_query = ""
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        sender = str(item.get("sender", "")).strip().lower()
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        if sender == "user":
+            if is_explicitly_blocked_topic(text):
+                previous_user_query = ""
+                continue
+            is_app_fact = (
+                is_identity_query(text)
+                or is_known_app_info_query(text)
+                or is_hospital_info_query(text)
+            )
+            if is_app_fact or is_in_scope_query(text, previous_user_query):
+                safe_history.append(item)
+                previous_user_query = text
+            else:
+                previous_user_query = ""
+        elif sender == "assistant" and previous_user_query:
+            safe_history.append(item)
+    return safe_history[-12:]
 
 
 def build_contextual_search_query(raw_query: str, history: list) -> str:
@@ -1597,7 +1640,58 @@ def build_disease_context(query: str, matches: list) -> str:
     return "\n\n".join(sections)[:18000]
 
 
-def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str:
+def build_icd_code_answer(match: dict, lang: str) -> str:
+    code = str(match.get("code", "")).strip()
+    name = str(match.get("name", "")).strip()
+    definition = str(match.get("definition", "")).strip()
+    chapter = str(match.get("chapter", "")).strip()
+    if lang == "en":
+        sections = [f"Disease: {name}", f"ICD-11 code: {code}"]
+        if chapter:
+            sections.append(f"Chapter: {chapter}")
+        sections.append(
+            f"Description: {definition}"
+            if definition
+            else "Description: No definition is stored in the offline ICD-11 record."
+        )
+        return clean_plain_text("\n".join(sections))
+
+    translated_name = translate_disease_title(name, lang="am")
+    sections = [f"በሽታ፦ {translated_name}", f"የICD-11 ኮድ፦ {code}"]
+    if not definition:
+        sections.append("ለዚህ በሽታ ዝርዝር መግለጫ በኦፍላይን መዝገቡ ውስጥ አልተመዘገበም።")
+    else:
+        sections.append(
+            "ዝርዝር መግለጫውን በአማርኛ ለማቅረብ የቋንቋ አገልግሎቱ አልተገኘም፤ "
+            "የተመዘገበውን መግለጫ በሌላ ቋንቋ ከመቀላቀል ይልቅ ትክክለኛውን ስምና ኮድ ብቻ አሳያለሁ።"
+        )
+    return clean_plain_text("\n".join(sections))
+
+
+def ensure_icd_code_once(answer: str, code: str, lang: str) -> str:
+    code = str(code or "").strip()
+    cleaned = clean_plain_text(answer)
+    if not code:
+        return cleaned
+
+    cleaned = re.sub(re.escape(code), "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned).strip(" \n,:;")
+    code_label = (
+        f"የICD-11 ኮድ፦ {code}"
+        if lang == "am"
+        else f"ICD-11 code: {code}"
+    )
+    return f"{cleaned}\n{code_label}" if cleaned else code_label
+
+
+def call_gemini_chat(
+    query: str,
+    history: list,
+    matches: list,
+    lang: str,
+    code_lookup: bool = False,
+) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         print("Gemini request skipped: GEMINI_API_KEY is not configured")
@@ -1635,6 +1729,14 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         "for severe or rapidly worsening symptoms. "
         f"Respond clearly in {response_language}."
     )
+    if code_lookup:
+        system_prompt += (
+            " This is an ICD-11 lookup for a health professional. Identify the disease and its code "
+            "once, then explain the supplied official definition in useful detail. Translate the "
+            "definition into the requested language; do not repeat the code, do not invent facts, "
+            "and do not add unrelated advice. This detailed description overrides the brief patient "
+            "chat length limit."
+        )
 
     payload = {
         "systemInstruction": {
@@ -1655,7 +1757,7 @@ def call_gemini_chat(query: str, history: list, matches: list, lang: str) -> str
         "generationConfig": {
             "temperature": 0.2,
             "topP": 0.8,
-            "maxOutputTokens": 500,
+            "maxOutputTokens": 900 if code_lookup else 500,
         },
     }
 
@@ -1788,6 +1890,15 @@ def ask_medical_ai():
 
         lang = detect_language(raw_query)
 
+        if is_explicitly_blocked_topic(raw_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(blocked_topic_refusal(lang)),
+                    "matches": [],
+                    "source": "scope_guardrail",
+                }
+            )
+
         greeting_reply = get_greeting_response(raw_query, lang)
 
         if greeting_reply:
@@ -1800,15 +1911,6 @@ def ask_medical_ai():
 
         q_lower = query.lower()
 
-        if is_explicitly_blocked_topic(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(scope_refusal(lang)),
-                    "matches": [],
-                    "source": "scope_guardrail",
-                }
-            )
-
         if is_identity_query(q_lower):
             return jsonify(
                 {
@@ -1818,7 +1920,8 @@ def ask_medical_ai():
                 }
             )
 
-        contextual_query = build_contextual_search_query(query, history)
+        safe_history = _sanitize_medical_history(history)
+        contextual_query = build_contextual_search_query(query, safe_history)
 
         if is_hospital_info_query(query, context=contextual_query):
             return jsonify(
@@ -1829,32 +1932,12 @@ def ask_medical_ai():
                 }
             )
 
-        intent = detect_intent(q_lower)
-        matches, _ = search_all_kb(contextual_query, lang=lang)
-        if not matches and contextual_query != query:
-            matches, _ = search_all_kb(query, lang=lang)
-
         if is_known_app_info_query(raw_query):
             return jsonify(
                 {
                     "answer": clean_plain_text(known_app_info_answer(lang)),
                     "matches": [],
                     "source": "app_information",
-                }
-            )
-
-        if intent == "code":
-            if not matches:
-                return jsonify(
-                    {"answer": clean_plain_text("ኮድ አልተገኘም።" if lang == "am" else "Code not found."), "matches": []}
-                )
-            code_only = (matches[0].get("code") or "").strip()
-            return jsonify(
-                {
-                    "answer": clean_plain_text(
-                        code_only or ("ኮድ አልተገኘም።" if lang == "am" else "Code not found.")
-                    ),
-                    "matches": matches[:10],
                 }
             )
 
@@ -1867,9 +1950,10 @@ def ask_medical_ai():
                 }
             )
 
-        previous_user_queries = _extract_user_history(history)
+        previous_user_queries = _extract_user_history(safe_history)
         previous_user_query = previous_user_queries[-1] if previous_user_queries else ""
-        if not is_in_scope_query(
+        is_exact_icd_code = q_lower.strip() in ICD11_CODE_SET
+        if not is_exact_icd_code and not is_in_scope_query(
             raw_query,
             previous_user_query=previous_user_query,
         ):
@@ -1881,13 +1965,54 @@ def ask_medical_ai():
                 }
             )
 
+        intent = detect_intent(q_lower)
+        matches, _ = search_all_kb(contextual_query, lang=lang)
+        if not matches and contextual_query != query:
+            matches, _ = search_all_kb(query, lang=lang)
+
+        if intent == "code":
+            if not matches:
+                return jsonify(
+                    {"answer": clean_plain_text("ኮድ አልተገኘም።" if lang == "am" else "Code not found."), "matches": []}
+                )
+            best_match = matches[0]
+            code_answer = call_gemini_chat(
+                query=raw_query,
+                history=safe_history,
+                matches=[best_match],
+                lang=lang,
+                code_lookup=True,
+            )
+            if code_answer and is_response_language_consistent(code_answer, lang):
+                code_answer = ensure_icd_code_once(
+                    code_answer,
+                    str(best_match.get("code", "")),
+                    lang,
+                )
+                return jsonify(
+                    {
+                        "answer": code_answer,
+                        "matches": [best_match],
+                        "source": "gemini_icd11_detail",
+                    }
+                )
+            if code_answer:
+                print("Gemini ICD-11 response did not match the requested language")
+            return jsonify(
+                {
+                    "answer": build_icd_code_answer(best_match, lang),
+                    "matches": [best_match],
+                    "source": "offline_icd11_detail",
+                }
+            )
+
         gemini_answer = call_gemini_chat(
             query=raw_query,
-            history=history,
+            history=safe_history,
             matches=matches,
             lang=lang,
         )
-        if gemini_answer:
+        if gemini_answer and is_response_language_consistent(gemini_answer, lang):
             return jsonify(
                 {
                     "answer": gemini_answer,
@@ -1895,17 +2020,26 @@ def ask_medical_ai():
                     "source": "gemini_with_offline_context",
                 }
             )
+        if gemini_answer:
+            print("Gemini response did not match the requested language")
 
+        offline_answer = build_patient_guidance(
+            raw_query=query,
+            effective_query=contextual_query,
+            intent=intent,
+            matches=matches,
+            lang=lang,
+            history=safe_history,
+        )
+        if not is_response_language_consistent(offline_answer, lang):
+            offline_answer = (
+                "ይቅርታ፣ ጥያቄዎን በአማርኛ ብቻ በትክክል ለመመለስ በቂ መረጃ አልተገኘም።"
+                if lang == "am"
+                else "Sorry, I could not provide a reliable answer in English. Please rephrase your health question."
+            )
         return jsonify(
             {
-                "answer": build_patient_guidance(
-                    raw_query=query,
-                    effective_query=contextual_query,
-                    intent=intent,
-                    matches=matches,
-                    lang=lang,
-                    history=history,
-                ),
+                "answer": offline_answer,
                 "matches": matches[:5],
                 "source": "offline_fallback",
             }

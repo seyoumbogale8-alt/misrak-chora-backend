@@ -1,4 +1,4 @@
-HOSPITAL_LOCATION_AM = "ድሬዳዋ ኩባ ካምፕ"
+HOSPITAL_LOCATION_AM = "ድሬዳዋ ከተማ፣ ኩባ ካምፕ"
 HOSPITAL_LOCATION_EN = "Koba Camp, Dire Dawa, Ethiopia"
 HOSPITAL_PHONE = "0252115095"
 HOSPITAL_EMAIL = "eastcommandlevel3hospital@gmail.com"
@@ -74,14 +74,14 @@ _HOSPITAL_TERMS = (
 _HOSPITAL_INFO_TERMS = (
     "about", "info", "information", "service", "services", "department",
     "clinic", "treat", "treatment", "offer", "provide", "price", "cost",
-    "fee", "payment", "how much", "address", "location", "where", "phone",
+    "fee", "payment", "how much", "address", "location", "located", "where", "phone",
     "contact", "fax", "postal", "hours", "open", "ambulance", "emergency",
-    "what", "who", "name", "creator", "ስለ", "መረጃ", "አገልግሎት",
+    "what", "who", "name", "creator", "harar", "ሐረር", "ስለ", "መረጃ", "አገልግሎት",
     "ክፍል", "ሕክምና", "ዋጋ", "ክፍያ", "ስንት", "አድራሻ", "ቦታ", "የት",
     "ስልክ", "መገናኛ", "ፋክስ", "ሰዓት", "ክፍት", "ይሰጣል", "ማን",
 )
 _PRICE_TERMS = ("price", "cost", "fee", "payment", "how much", "ዋጋ", "ክፍያ", "ስንት")
-_LOCATION_TERMS = ("address", "location", "where", "phone", "contact", "fax", "postal", "አድራሻ", "ቦታ", "የት", "ስልክ", "መገናኛ", "ፋክስ")
+_LOCATION_TERMS = ("address", "location", "located", "where", "phone", "contact", "fax", "postal", "harar", "ሐረር", "አድራሻ", "ቦታ", "የት", "ስልክ", "መገናኛ", "ፋክስ")
 _SERVICE_TERMS = ("service", "department", "clinic", "treat", "treatment", "offer", "provide", "ambulance", "emergency", "አገልግሎት", "ክፍል", "ሕክምና", "ይሰጣል")
 
 
