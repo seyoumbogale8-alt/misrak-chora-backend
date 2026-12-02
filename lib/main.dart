@@ -1,3 +1,4 @@
+import 'dart:async';
 ﻿import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -929,7 +930,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         ..addAll(_cloneMessages(_messages));
       _isLoading = true;
     });
-    await _persistChatHistory();
+    unawaited(_persistChatHistory());
 
     if (customQuery == null) {
       _controller.clear();
