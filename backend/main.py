@@ -842,6 +842,8 @@ def is_breathing_related_pain_query(query: str) -> bool:
             "ሕመም",
             "ውጋት",
             "ያመኛል",
+            "የሚያመው",
+            "ያመው",
             "ይሰማኛል",
         ]
     )
@@ -865,6 +867,36 @@ def is_breathing_related_pain_query(query: str) -> bool:
         ]
     )
     return has_pain and has_breathing
+
+
+def is_bloody_cough_with_breathing_pain(query: str) -> bool:
+    normalized = _normalize_text(query)
+    has_bloody_cough = (
+        ("blood" in normalized and "cough" in normalized)
+        or ("ደም" in normalized and "ሳል" in normalized)
+        or "hemoptysis" in normalized
+    )
+    return has_bloody_cough and is_breathing_related_pain_query(normalized)
+
+
+def bloody_cough_with_breathing_pain_guidance(lang: str) -> str:
+    if lang == "en":
+        return (
+            "Pain when breathing in together with coughing blood needs urgent medical "
+            "assessment; the cause cannot be determined in chat. Please go to an "
+            "emergency department now and ask someone nearby to help you. If you are "
+            "in Dire Dawa, East Command Level 3 Hospital is in Koba Camp; call "
+            "0252115095. If breathing becomes difficult or the bleeding increases, "
+            "seek emergency help immediately."
+        )
+    return (
+        "አየር ሲያስገቡ ሕመም ከደም የተቀላቀለበት ሳል ጋር መኖሩ አስቸኳይ ምርመራ "
+        "ይፈልጋል፤ ምክንያቱን በቻት ማወቅ አይቻልም። እባክዎ አሁኑኑ በአቅራቢያዎ ወዳለ "
+        "የድንገተኛ ሕክምና ክፍል ይሂዱ ወይም እርዳታ እንዲያገኙ ሰው ይጠይቁ። "
+        "በድሬዳዋ ከሆኑ፣ በኩባ ካምፕ የሚገኘው የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል "
+        "ይገኛል፤ ስልኩ 0252115095 ነው። ትንፋሽ ከተቸገሩ ወይም ደሙ ከበዛ "
+        "አስቸኳይ እርዳታ ይጠሩ።"
+    )
 
 
 def simple_yes_no_response(query: str):
@@ -2091,6 +2123,16 @@ def ask_medical_ai():
                 and is_health_related_query(raw_query)
             )
         )
+        if not is_icd_lookup and is_bloody_cough_with_breathing_pain(raw_query):
+            return jsonify(
+                {
+                    "answer": clean_plain_text(
+                        bloody_cough_with_breathing_pain_guidance(lang)
+                    ),
+                    "matches": [],
+                    "source": "urgent_symptom_triage",
+                }
+            )
         simple_response = simple_yes_no_response(raw_query)
         is_breathing_pain_follow_up = (
             is_breathing_related_pain_query(previous_user_query)

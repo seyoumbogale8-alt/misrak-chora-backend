@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'screens/hospital_info_screen.dart';
+import 'services/offline_medical_triage.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -953,6 +954,18 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       final offlineResult = _searchOfflineIcd11(query);
       setState(() {
         _messages.add({"sender": "ai", "text": offlineResult});
+        _syncSessionMessages();
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      return;
+    }
+    if (isBloodyCoughWithBreathingPain(query)) {
+      setState(() {
+        _messages.add({
+          "sender": "ai",
+          "text": offlineBloodyCoughWithBreathingPainAnswer(query),
+        });
         _syncSessionMessages();
         _isLoading = false;
       });

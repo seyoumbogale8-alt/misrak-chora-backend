@@ -456,6 +456,39 @@ class BackendRouteTests(unittest.TestCase):
                 search.assert_not_called()
                 gemini.assert_not_called()
 
+    def test_bloody_cough_with_breathing_pain_gets_urgent_verified_hospital_guidance(self):
+        examples = (
+            (
+                "አየር ወደ ውስጥ ሲገባ ነው የሚያመው እና ደም ትክ ትክ የሚል ሳል አለው",
+                "am",
+            ),
+            ("I have pain when inhaling and a blood-streaked cough.", "en"),
+        )
+        for question, language in examples:
+            with self.subTest(question=question):
+                with patch.object(main, "search_all_kb") as search, patch.object(
+                    main, "call_gemini_chat"
+                ) as gemini:
+                    response = self.client.post(
+                        "/api/ask",
+                        json={"question": question},
+                    )
+
+                payload = response.get_json()
+                self.assertEqual(payload["source"], "urgent_symptom_triage")
+                self.assertIn("0252115095", payload["answer"])
+                self.assertTrue(
+                    is_response_language_consistent(payload["answer"], language)
+                )
+                if language == "am":
+                    self.assertIn("አስቸኳይ ምርመራ", payload["answer"])
+                    self.assertIn("ኩባ ካምፕ", payload["answer"])
+                else:
+                    self.assertIn("urgent medical assessment", payload["answer"])
+                    self.assertIn("Koba Camp", payload["answer"])
+                search.assert_not_called()
+                gemini.assert_not_called()
+
     def test_follow_up_to_breathing_pain_triggers_appropriate_triage(self):
         question = "አየር ወደ ውስጥ ሳስገባ ህመም ይሰማኛል"
         history = [{"sender": "user", "text": question}]
