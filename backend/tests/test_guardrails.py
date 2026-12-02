@@ -306,6 +306,11 @@ class BackendRouteTests(unittest.TestCase):
                 self.assertTrue(
                     is_response_language_consistent(payload["answer"], language)
                 )
+                if language == "am":
+                    self.assertEqual(
+                        payload["answer"].count("ሕመሙ የት አካባቢ ነው"),
+                        1,
+                    )
                 search.assert_not_called()
                 gemini.assert_not_called()
 
