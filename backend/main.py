@@ -881,7 +881,7 @@ def translate_disease_title(
         return f"{base_title} (Code: {code})" if (include_code and code) else base_title
     base_title = "የጤና ሁኔታ"
     for key, am_title in DISEASE_AMHARIC_MAP.items():
-        if key in n_l:
+        if re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", n_l):
             base_title = am_title
             break
     return f"{base_title} (ኮድ: {code})" if (include_code and code) else base_title

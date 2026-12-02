@@ -229,6 +229,27 @@ class BackendRouteTests(unittest.TestCase):
         self.assertEqual(payload["answer"].count("1A00"), 1)
         self.assertNotIn("Cholera", payload["answer"])
 
+    def test_amharic_malaria_code_fallback_uses_the_correct_disease_name(self):
+        match = {
+            "code": "1F40",
+            "name": "Malaria due to Plasmodium falciparum",
+            "chapter": "Certain infectious or parasitic diseases",
+            "definition": "Malaria caused by Plasmodium falciparum.",
+        }
+        with patch.object(main, "search_all_kb", return_value=([match], [])), patch.object(
+            main, "call_gemini_chat", return_value=""
+        ):
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "የወባ ICD-11 ኮድ ምንድነው?"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "offline_icd11_detail")
+        self.assertIn("በሽታ፦ ወባ", payload["answer"])
+        self.assertNotIn("መተንፈሻ", payload["answer"])
+        self.assertEqual(payload["answer"].count("1F40"), 1)
+
     def test_blocked_history_is_not_passed_into_medical_chat(self):
         history = [
             {"sender": "user", "text": "Tell me about religion"},
