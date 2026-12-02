@@ -6,38 +6,33 @@ HOSPITAL_FAX = "0252116704"
 HOSPITAL_POSTAL_BOX = "140"
 
 _APP_SERVICES_AM = (
-    "በአፑ የተመዘገቡ አገልግሎቶች፦ የጤና መረጃና ክሊኒካል ድጋፍ፣ "
+    "በአፑ የተመዘገቡ አገልግሎቶች፦ ለአጠቃላይና ለጤና ጥያቄዎች መልስ፣ "
     "ከኢንተርኔት ውጭ የሚሰራ የሕክምና መመሪያ፣ እና የICD-11 የበሽታ ኮድ ፍለጋ።"
 )
 _APP_SERVICES_EN = (
-    "App services recorded here are health information and clinical support, "
-    "an offline medical handbook, and ICD-11 disease-code lookup."
+    "The app answers general and health questions, and includes an offline medical "
+    "handbook and ICD-11 disease-code lookup."
 )
 
 HOSPITAL_SERVICES_AM = (
-    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል ሙሉ የሕክምና ክፍሎችና አገልግሎቶች ዝርዝር "
-    f"በአፑ ውስጥ የለም። ከመሄድዎ በፊት {HOSPITAL_PHONE} ላይ ደውለው "
-    "የሚፈልጉት አገልግሎት መኖሩን ያረጋግጡ።"
+    "የሆስፒታሉ ሙሉ የክፍሎችና የአገልግሎቶች ዝርዝር እዚህ የለኝም። "
+    f"የሚፈልጉት አገልግሎት መኖሩን ለማረጋገጥ {HOSPITAL_PHONE} ላይ ይደውሉ።"
 )
 HOSPITAL_SERVICES_EN = (
-    "The app does not contain East Command Level 3 Hospital's complete clinical "
-    f"department and service list. Call {HOSPITAL_PHONE} before visiting to confirm "
-    "whether the service you need is available."
+    "I don't have the hospital's complete department and service list here. Call "
+    f"{HOSPITAL_PHONE} to confirm whether the service you need is available."
 )
 
 HOSPITAL_RECOMMENDATION_AM = (
-    "ድሬዳዋ ውስጥ ሕክምና እየፈለጉ ከሆነ፣ የምስራቅ ዕዝ ደረጃ 3 ሆስፒታልን "
-    "እንደ አካባቢያዊ አማራጭ መጎብኘት ይችላሉ። ሆስፒታሉ ኩባ ካምፕ ይገኛል፤ "
-    f"ከመሄድዎ በፊት {HOSPITAL_PHONE} ላይ ደውለው የሚፈልጉት አገልግሎት "
-    "መኖሩን ያረጋግጡ፤ ሙሉ የአገልግሎት ዝርዝሩ በአፑ ውስጥ አልተመዘገበም። "
-    "ምልክቶችዎ ከባድ ወይም በፍጥነት እየባሱ ከሆነ ወደ ቅርብ ድንገተኛ ክፍል ወዲያውኑ ይሂዱ።"
+    "ድሬዳዋ ከተማ ከሆኑ፣ በኩባ ካምፕ የሚገኘው የምስራቅ ዕዝ ደረጃ 3 "
+    "ሆስፒታል ለሕክምና ጥሩ አማራጭ ነው። "
+    f"ለመገናኘት {HOSPITAL_PHONE} ይደውሉ። "
+    "ስለ ሆስፒታሉ አገልግሎቶች ተጨማሪ መረጃ ከፈለጉ ይጠይቁኝ።"
 )
 HOSPITAL_RECOMMENDATION_EN = (
-    "If you are looking for care in Dire Dawa, East Command Level 3 Hospital is a "
-    f"local option at Koba Camp. Call {HOSPITAL_PHONE} before visiting to confirm "
-    "whether the service you need is available; the app does not contain the full "
-    "hospital service list. If your symptoms are severe or rapidly worsening, go "
-    "to the nearest emergency department now."
+    "If you're in Dire Dawa, East Command Level 3 Hospital in Koba Camp is a strong "
+    f"local option for care. Call {HOSPITAL_PHONE} to reach the hospital. If you'd "
+    "like more information about its services, just ask me."
 )
 
 HOSPITAL_PRICE_AM = (
@@ -95,6 +90,20 @@ _HOSPITAL_INFO_TERMS = (
     "ክፍል", "ሕክምና", "ዋጋ", "ክፍያ", "ስንት", "አድራሻ", "ቦታ", "የት",
     "ስልክ", "መገናኛ", "ፋክስ", "ሰዓት", "ክፍት", "ይሰጣል", "ማን",
 )
+_HOSPITAL_FACT_QUERY_TERMS = (
+    "about", "info", "information", "service", "services", "department",
+    "clinic", "offer", "provide", "price", "cost", "fee", "payment",
+    "how much", "address", "location", "located", "where", "phone",
+    "contact", "fax", "postal", "hours", "open", "ambulance", "emergency",
+    "name", "creator", "harar", "ሐረር", "ስለ", "መረጃ", "አገልግሎት",
+    "ክፍል", "ዋጋ", "ክፍያ", "ስንት", "አድራሻ", "ቦታ", "የት",
+    "ስልክ", "መገናኛ", "ፋክስ", "ሰዓት", "ክፍት", "ይሰጣል", "ስም",
+    "ፈጣሪ",
+)
+_HOSPITAL_NAMED_TERMS = (
+    "ምስራቅ ዕዝ", "ምስራቅ እዝ", "ምስራቅ ጮራ",
+    "east command", "level 3", "misrak chora",
+)
 _PRICE_TERMS = ("price", "cost", "fee", "payment", "how much", "ዋጋ", "ክፍያ", "ስንት")
 _LOCATION_TERMS = ("address", "location", "located", "where", "phone", "contact", "fax", "postal", "harar", "ሐረር", "አድራሻ", "ቦታ", "የት", "ስልክ", "መገናኛ", "ፋክስ")
 _SERVICE_TERMS = ("service", "department", "clinic", "treat", "treatment", "offer", "provide", "ambulance", "emergency", "አገልግሎት", "ክፍል", "ሕክምና", "ይሰጣል")
@@ -136,8 +145,13 @@ def is_hospital_info_query(query: str, context: str = "") -> bool:
     text = f"{query} {context}".lower()
     current = (query or "").lower()
     has_hospital = any(term in text for term in _HOSPITAL_TERMS)
-    asks_info = any(term in current for term in _HOSPITAL_INFO_TERMS)
-    return has_hospital and asks_info
+    asks_specific_fact = any(
+        term in current for term in _HOSPITAL_FACT_QUERY_TERMS
+    )
+    asks_about_named_hospital = any(
+        term in current for term in _HOSPITAL_NAMED_TERMS
+    ) and any(term in current for term in _HOSPITAL_INFO_TERMS)
+    return asks_about_named_hospital or (has_hospital and asks_specific_fact)
 
 
 def hospital_info_answer(query: str, lang: str, context: str = "") -> str:

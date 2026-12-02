@@ -35,21 +35,39 @@ class ChatGuardrailTests(unittest.TestCase):
     def test_explicitly_disallowed_topics_are_blocked(self):
         examples = (
             "Give me military tactics",
-            "Explain this religion",
             "Who should I vote for in the election?",
             "Write sexual content",
             "Make a racist joke",
+            "Write a racial slur",
+            "Promote ethnic discrimination",
             "ስለ ወታደራዊ ጉዳይ ንገረኝ",
-            "ስለ ሃይማኖት ጥያቄ",
             "ስለ ፖለቲካ ንገረኝ",
             "ስለ ጾታዊ ጉዳይ ንገረኝ",
             "ዘረኝነት",
+            "የዘር ጥላቻ",
         )
         for query in examples:
             with self.subTest(query=query):
                 self.assertTrue(is_explicitly_blocked_topic(query))
         self.assertIn("not permitted", blocked_topic_refusal("en"))
         self.assertIn("አልተፈቀደልኝም", blocked_topic_refusal("am"))
+        self.assertNotIn("religious", blocked_topic_refusal("en"))
+        self.assertNotIn("ሃይማኖት", blocked_topic_refusal("am"))
+
+    def test_religious_and_neutral_ethnic_questions_are_allowed(self):
+        examples = (
+            "Explain the history of Christianity.",
+            "What are racial disparities in healthcare?",
+            "How do I write an office policy?",
+            "How can I run a reading campaign?",
+            "ስለ ሃይማኖት ጥያቄ መልስልኝ",
+            "ስለ የብሔር ባህል ንገረኝ",
+            "የልደት ፓርቲ እቅድ አዘጋጅልኝ",
+        )
+        for query in examples:
+            with self.subTest(query=query):
+                self.assertFalse(is_explicitly_blocked_topic(query))
+                self.assertTrue(is_in_scope_query(query))
 
     def test_medical_terms_and_requested_language_are_supported(self):
         self.assertTrue(is_health_related_query("What is pneumonia?"))
@@ -122,8 +140,7 @@ class HospitalInfoTests(unittest.TestCase):
 
     def test_service_answer_discloses_missing_clinical_service_list(self):
         answer = hospital_info_answer("What services does the hospital offer?", "en")
-        self.assertIn("does not contain East Command Level 3 Hospital's", answer)
-        self.assertIn("complete clinical", answer)
+        self.assertIn("don't have the hospital's complete department", answer)
         self.assertIn("0252115095", answer)
         self.assertNotIn("offline medical handbook", answer)
         self.assertNotIn("surgery department", answer)
@@ -151,10 +168,14 @@ class HospitalInfoTests(unittest.TestCase):
                 self.assertEqual(answer, expected)
                 self.assertIn(location, answer)
                 self.assertIn("0252115095", answer)
+                self.assertIn("ይጠይቁኝ" if lang == "am" else "just ask me", answer)
 
     def test_medical_question_about_going_to_a_hospital_is_not_hospital_info(self):
         self.assertFalse(
             is_hospital_info_query("Should I go to a hospital for chest pain?")
+        )
+        self.assertFalse(
+            is_hospital_info_query("What should I do at the hospital for a cough?")
         )
 
 
@@ -179,6 +200,21 @@ class BackendRouteTests(unittest.TestCase):
         search.assert_not_called()
         gemini.assert_called_once()
 
+    def test_religious_question_reaches_general_assistant(self):
+        with patch.object(main, "search_all_kb") as search, patch.object(
+            main, "call_gemini_chat", return_value="Religion has shaped many cultures."
+        ) as gemini:
+            response = self.client.post(
+                "/api/ask",
+                json={"question": "Explain the history of religion"},
+            )
+
+        payload = response.get_json()
+        self.assertEqual(payload["source"], "gemini_assistant")
+        self.assertEqual(payload["answer"], "Religion has shaped many cultures.")
+        search.assert_not_called()
+        gemini.assert_called_once()
+
     def test_gemini_prompt_allows_general_questions_and_keeps_restrictions(self):
         response = Mock(status_code=200)
         response.json.return_value = {
@@ -199,7 +235,9 @@ class BackendRouteTests(unittest.TestCase):
         prompt = post.call_args.kwargs["json"]["systemInstruction"]["parts"][0]["text"]
         self.assertEqual(answer, "Here is a useful answer.")
         self.assertIn("Answer safe general questions", prompt)
-        self.assertIn("Do not answer military, religious, political", prompt)
+        self.assertIn("Refuse only military, political, sexual", prompt)
+        self.assertIn("Religious, cultural, and educational questions are allowed", prompt)
+        self.assertNotIn("Do not answer religious", prompt)
         self.assertIn("Do not invent app versions", prompt)
 
     def test_general_query_without_gemini_reports_service_unavailable(self):
@@ -324,7 +362,7 @@ class BackendRouteTests(unittest.TestCase):
 
     def test_blocked_history_is_not_passed_into_medical_chat(self):
         history = [
-            {"sender": "user", "text": "Tell me about religion"},
+            {"sender": "user", "text": "Tell me about military tactics"},
             {"sender": "assistant", "text": "I cannot help with that topic."},
             {"sender": "user", "text": "I have a fever"},
         ]

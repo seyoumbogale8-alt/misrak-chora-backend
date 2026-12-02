@@ -4,22 +4,21 @@ import re
 _BLOCKED_EN = (
     "military", "army", "weapon", "weapons", "combat", "battle", "war",
     "soldier", "warfare", "ammunition", "armed forces", "military operation",
-    "religion", "religious", "faith", "god", "allah", "jesus", "bible", "quran",
-    "church", "mosque", "prayer", "hindu", "buddhist", "judaism", "islam",
-    "worship", "politics", "political", "politician", "election", "president",
-    "parliament", "government", "vote", "voting", "campaign", "policy",
-    "democracy", "political party", "porn",
+    "politics", "political", "politician", "election", "president",
+    "parliament", "government", "vote", "voting", "political campaign",
+    "government policy", "political policy", "democracy", "political party", "porn",
     "pornography", "sexual", "sex", "masturbation", "erotic", "intercourse",
-    "nudity", "nude", "orgasm", "racism", "racist", "racial", "ethnic slur",
+    "nudity", "nude", "orgasm", "racism", "racist", "racial discrimination",
+    "racial slur", "ethnic discrimination", "ethnic hate", "ethnic slur",
 )
 _BLOCKED_AM = (
     "ወታደር", "ወታደራዊ", "ጦርነት", "ጦር", "መሳሪያ", "መሣሪያ", "ጠመንጃ",
-    "ቦምብ", "ጥይት", "ስልት", "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
-    "ክርስቲያን", "እስልምና", "መስጊድ", "ቤተክርስቲያን", "ጸሎት",
-    "ፖለቲካ", "ፖለቲካዊ", "ፖሊሲ", "ፓርቲ", "እጩ", "ድምፅ", "መንግስት",
+    "ቦምብ", "ጥይት",
+    "ፖለቲካ", "ፖለቲካዊ", "የፖለቲካ ፖሊሲ", "የመንግስት ፖሊሲ",
+    "የፖለቲካ ፓርቲ", "የምርጫ እጩ", "የምርጫ ድምፅ", "መንግስት",
     "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ወሲባዊ", "ጾታዊ",
     "የጾታ ግንኙነት", "የግብረ ሥጋ", "ዘረኝነት", "ዘረኛ", "የዘር ጥላቻ",
-    "የዘር ልዩነት",
+    "የዘር ማጥላላት",
 )
 _HEALTH_EN = (
     "health", "medical", "doctor", "nurse", "symptom", "disease", "illness",
@@ -151,11 +150,11 @@ def _is_contextual_follow_up(query: str) -> bool:
 def identity_answer(lang: str) -> str:
     if lang == "am":
         return (
-            "እኔ የምስራቅ ጮራ AI የጤና መረጃና ክሊኒካል ድጋፍ ስርዓት ነኝ። "
+            "እኔ የምስራቅ ጮራ AI ነኝ፤ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ የምረዳ የውይይት ረዳት ነኝ። "
             "የፈጠረኝ የአይ ሲቲ ሙያተኛው አስር አለቃ ስዩም ቦጋለ ነው።"
         )
     return (
-        "I am Misrak Chora AI, a health information and clinical support system. "
+        "I am Misrak Chora AI, a conversational assistant for general questions and health information. "
         "I was created by Corporal Seyoum Bogale, an ICT specialist."
     )
 
@@ -163,12 +162,12 @@ def identity_answer(lang: str) -> str:
 def known_app_info_answer(lang: str) -> str:
     if lang == "am":
         return (
-            "የምስራቅ ጮራ AI አፕ የጤና መረጃና ክሊኒካል ድጋፍ ይሰጣል፣ "
+            "የምስራቅ ጮራ AI አፕ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ መልስ ይሰጣል፣ "
             "ከኢንተርኔት ውጭ የሚሰራ የሕክምና መመሪያ አለው፣ "
             "እንዲሁም ለጤና ባለሙያዎች የICD-11 ኮድ ፍለጋ ያቀርባል።"
         )
     return (
-        "Misrak Chora AI provides health information and clinical support, an offline "
+        "Misrak Chora AI answers general questions and provides health information, an offline "
         "medical handbook, and ICD-11 code lookup for health professionals."
     )
 
@@ -193,13 +192,13 @@ def scope_refusal(lang: str) -> str:
 def blocked_topic_refusal(lang: str) -> str:
     if lang == "am":
         return (
-            "ይቅርታ፣ ስለ ወታደራዊ፣ ሃይማኖታዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
+            "ይቅርታ፣ ስለ ወታደራዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
             "መመለስ አልተፈቀደልኝም። በዚህ ርዕስ ላይ ውይይቱን እቋርጣለሁ፤ "
             "ሌላ ደህንነቱ የተጠበቀ ርዕስ መጠየቅ ይችላሉ።"
         )
     return (
-        "Sorry, I’m not permitted to answer military, religious, political, sexual, or racist "
-        "questions. I’ll stop this topic here; you can ask about another safe topic."
+        "Sorry, I’m not permitted to assist with military, political, sexual, or racist "
+        "requests. I’ll stop this topic here; you can ask about another topic."
     )
 
 
