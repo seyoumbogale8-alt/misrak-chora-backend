@@ -184,6 +184,11 @@ class BackendRouteTests(unittest.TestCase):
         main.app.testing = True
         self.client = main.app.test_client()
 
+    def test_root_identifies_the_app_as_a_conversational_assistant(self):
+        response = self.client.get("/")
+
+        self.assertEqual(response.get_json()["system"], "Misrak Chora AI - Conversational Assistant")
+
     def test_safe_general_query_reaches_assistant_without_medical_search(self):
         with patch.object(main, "search_all_kb") as search, patch.object(
             main, "call_gemini_chat", return_value="Check the tire pressure first."
@@ -239,6 +244,7 @@ class BackendRouteTests(unittest.TestCase):
         self.assertIn("Religious, cultural, and educational questions are allowed", prompt)
         self.assertNotIn("Do not answer religious", prompt)
         self.assertIn("Do not invent app versions", prompt)
+        self.assertIn("Do not claim access to doctors, specialists", prompt)
 
     def test_general_query_without_gemini_reports_service_unavailable(self):
         with patch.object(main, "search_all_kb") as search, patch.object(

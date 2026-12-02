@@ -1845,7 +1845,8 @@ def call_gemini_chat(
         "questions are allowed. For hospital facts, use only verified "
         "Hospital Information and disclose when a fact is not stored; for other app facts, use only "
         "verified information supplied in context. Do not invent app versions, features, services, "
-        "quality claims, or contact details. "
+        "quality claims, or contact details. Do not claim access to doctors, specialists, human review, "
+        "or app staff unless that is explicitly verified in the supplied context. "
         "Understand the user's intent, answer naturally and thoughtfully, and explain the key reason "
         "for your answer when useful without exposing private internal reasoning. Avoid rigid templates, "
         "repetitive disclaimers, and unnecessary follow-up questions. For general questions, answer "
@@ -1965,7 +1966,7 @@ def read_root():
     return jsonify(
         {
             "status": "online",
-            "system": "Misrak Chora AI - Clinical Decision Support System",
+            "system": "Misrak Chora AI - Conversational Assistant",
             "hospital": "ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል (East Command Level 3 Hospital)",
             "creator": "አስር አለቃ ስዩም ቦጋለ (Corporal Seyoum Bogale)",
             "loaded_conditions": len(PREPARED_KB),
