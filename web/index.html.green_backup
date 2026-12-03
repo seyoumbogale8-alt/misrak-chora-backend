@@ -1,0 +1,98 @@
+﻿<!DOCTYPE html>
+<html lang="am">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ምስራቅ ጮራ AI — Misrak Chora AI</title>
+  <style>
+    :root { --bg:#f3f6f4; --surface:#fff; --soft:#eef4f0; --p:#0f3d2e; --p2:#195c45; --text:#14201b; --muted:#55675f; --border:#dce5df; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; padding:0; height:100%; font-family:"Noto Sans Ethiopic",system-ui,sans-serif; background:var(--bg); color:var(--text); }
+    .app { display:flex; flex-direction:column; height:100dvh; max-width:980px; margin:0 auto; background:var(--surface); }
+    .top { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 16px; background:linear-gradient(135deg,var(--p),var(--p2)); color:#fff; }
+    .title { font-weight:700; font-size:16px; }
+    .sub { font-size:11.5px; opacity:.9; }
+    .btn { border:1px solid rgba(255,255,255,.3); background:rgba(255,255,255,.14); color:#fff; border-radius:9px; padding:6px 10px; font-size:12px; cursor:pointer; }
+    .chips { display:flex; gap:6px; padding:8px 14px; background:var(--soft); border-bottom:1px solid var(--border); overflow-x:auto; }
+    .chip { border:1px solid var(--border); background:#fff; border-radius:999px; padding:5px 10px; font-size:12px; white-space:nowrap; cursor:pointer; }
+    .chat { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+    .msg { max-width:85%; padding:11px 14px; border-radius:14px; font-size:14px; line-height:1.6; white-space:pre-wrap; }
+    .user { align-self:flex-end; background:var(--p); color:#fff; }
+    .bot { align-self:flex-start; background:#f4f7f5; border:1px solid var(--border); }
+    .form { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--border); background:#fff; }
+    textarea { flex:1; border:1px solid var(--border); border-radius:12px; padding:9px 12px; font-family:inherit; font-size:14px; resize:none; max-height:110px; }
+    .send { border:none; background:var(--p); color:#fff; border-radius:12px; padding:0 16px; font-weight:700; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <div>
+        <div class="title">ምስራቅ ጮራ AI · Misrak Chora AI</div>
+        <div class="sub">ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል — East Command Level 3 Hospital</div>
+      </div>
+      <button class="btn" id="clearBtn" type="button">አዲስ ውይይት</button>
+    </div>
+    <div class="chips">
+      <button class="chip" type="button" data-q="ማን ነህ?">ማን ነህ?</button>
+      <button class="chip" type="button" data-q="ስለ ሆስፒታሉ መረጃ ስጠኝ">የሆስፒታል መረጃ</button>
+      <button class="chip" type="button" data-q="ቂጥኝ ምንድን ነው?">ቂጥኝ</button>
+      <button class="chip" type="button" data-q="ወባ ምንድን ነው?">ወባ</button>
+      <button class="chip" type="button" data-q="ታይፎይድ ምንድን ነው?">ታይፎይድ</button>
+    </div>
+    <div class="chat" id="chat"></div>
+    <form class="form" id="form">
+      <textarea id="inp" rows="1" placeholder="ጥያቄዎን ወይም ምልክትዎን እዚህ ይጻፉ..." required></textarea>
+      <button class="send" type="submit">ላክ</button>
+    </form>
+  </div>
+  <script>
+    const API_BASE = "https://misrak-chora-backend.onrender.com";
+    const chat = document.getElementById("chat");
+    const form = document.getElementById("form");
+    const inp = document.getElementById("inp");
+    const clearBtn = document.getElementById("clearBtn");
+    let history = [];
+
+    function addMsg(role, text) {
+      const d = document.createElement("div");
+      d.className = "msg " + role;
+      d.textContent = text;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    async function sendQ(q) {
+      q = (q || "").trim();
+      if (!q) return;
+      addMsg("user", q);
+      history.push({ sender: "user", text: q });
+      inp.value = "";
+      addMsg("bot", "በመመርመር ላይ ነው...");
+      const loading = chat.lastChild;
+      try {
+        const r = await fetch(API_BASE + "/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: "client_user", question: q, history: history.slice(-8) })
+        });
+        const data = await r.json();
+        const ans = data.answer || "መልስ አልተገኘም።";
+        loading.textContent = ans;
+        history.push({ sender: "bot", text: ans });
+      } catch (e) {
+        loading.textContent = "ከሰርቨር ጋር መገናኘት አልተቻለም: " + e.message;
+      }
+    }
+
+    form.addEventListener("submit", e => { e.preventDefault(); sendQ(inp.value); });
+    document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => sendQ(b.dataset.q)));
+    clearBtn.addEventListener("click", () => {
+      history = [];
+      chat.innerHTML = "";
+      addMsg("bot", "ሰላም! እኔ በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የምገኝ ምስራቅ ጮራ AI ረዳት ነኝ። በምን ልረዳዎ?");
+    });
+    addMsg("bot", "ሰላም! እኔ በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የምገኝ ምስራቅ ጮራ AI ረዳት ነኝ።\nዛሬ በጤናዎ ወይም በሚሰማዎት ምልክት በምን ልረዳዎ እችላለሁ?");
+  </script>
+</body>
+</html>

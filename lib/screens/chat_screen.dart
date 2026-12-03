@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../services/ai_service.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -12,17 +13,16 @@ class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _controller = TextEditingController();
 
   static const Map<String, dynamic> _welcomeMessage = {
-    'text':
-        'Welcome to Misrak Chora AI.\n\nAI Assistant of East Command Level III Hospital.',
+    'text': 'Welcome to Misrak Chora AI.\n\nAI Assistant of East Command Level III Hospital.',
     'isUser': false,
   };
 
-  final List> messages = [
+  final List<Map<String, dynamic>> messages = [
     Map<String, dynamic>.from(_welcomeMessage),
   ];
 
   // የተቀመጡ የንግግር ታሪኮች ዝርዝር
-  final List> chatHistory = [];
+  final List<Map<String, dynamic>> chatHistory = [];
 
   bool isLoading = false;
 
@@ -30,10 +30,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final bool hasUserMessage = messages.any((m) => m['isUser'] == true);
     if (!hasUserMessage) return;
 
-    final firstUserMsg = messages.firstWhere(
-      (m) => m['isUser'] == true,
-      orElse: () => {'text': 'Chat'},
-    )['text']
+    final firstUserMsg = messages
+        .firstWhere(
+          (m) => m['isUser'] == true,
+          orElse: () => {'text': 'Chat'},
+        )['text']
         .toString()
         .trim();
 
@@ -54,10 +55,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (message.isEmpty || isLoading) return;
 
     setState(() {
-      messages.add({
-        'text': message,
-        'isUser': true,
-      });
+      messages.add({'text': message, 'isUser': true});
 
       isLoading = true;
     });
@@ -65,24 +63,18 @@ class _ChatScreenState extends State<ChatScreen> {
     _controller.clear();
 
     try {
-      final response = await AiService.sendMessage(message);
+      final response = await AIService.askAI(message);
 
       if (!mounted) return;
       setState(() {
-        messages.add({
-          'text': response,
-          'isUser': false,
-        });
+        messages.add({'text': response, 'isUser': false});
 
         isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        messages.add({
-          'text': 'Error: $e',
-          'isUser': false,
-        });
+        messages.add({'text': 'Error: $e', 'isUser': false});
 
         isLoading = false;
       });
@@ -108,9 +100,7 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('ቻት ይጥፋ?'),
-        content: const Text(
-          'አሁን እየተካሄደ ያለውን የንግግር ገጽ ማጽዳት እንደሚፈልጉ እርግጠኛ ነዎት?',
-        ),
+        content: const Text('አሁን እየተካሄደ ያለውን የንግግር ገጽ ማጽዳት እንደሚፈልጉ እርግጠኛ ነዎት?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -145,7 +135,10 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _confirmDeleteHistoryItem(int index, StateSetter setSheetState) async {
+  Future<void> _confirmDeleteHistoryItem(
+    int index,
+    StateSetter setSheetState,
+  ) async {
     if (index < 0 || index >= chatHistory.length) return;
     final String title = chatHistory[index]['title'].toString();
 
@@ -204,10 +197,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   const Text(
                     'Chat History',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   if (chatHistory.isEmpty)
@@ -231,7 +221,9 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                             onTap: () {
                               final savedMsgs = (item['messages'] as List)
-                                  .map((m) => Map<String, dynamic>.from(m as Map))
+                                  .map(
+                                    (m) => Map<String, dynamic>.from(m as Map),
+                                  )
                                   .toList();
                               setState(() {
                                 messages
@@ -246,8 +238,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                 Icons.delete_outline,
                                 color: Colors.redAccent,
                               ),
-                              onPressed: () =>
-                                  _confirmDeleteHistoryItem(index, setSheetState),
+                              onPressed: () => _confirmDeleteHistoryItem(
+                                index,
+                                setSheetState,
+                              ),
                             ),
                           );
                         },
@@ -275,17 +269,11 @@ class _ChatScreenState extends State<ChatScreen> {
         child: ListView(
           children: [
             const DrawerHeader(
-              decoration: BoxDecoration(
-                color: Colors.blue,
-              ),
+              decoration: BoxDecoration(color: Colors.blue),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.medical_services,
-                    color: Colors.white,
-                    size: 50,
-                  ),
+                  Icon(Icons.medical_services, color: Colors.white, size: 50),
                   SizedBox(height: 10),
                   Text(
                     'Misrak Chora',
@@ -354,9 +342,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Text(
                       message['text'],
                       style: TextStyle(
-                        color: message['isUser']
-                            ? Colors.white
-                            : Colors.black,
+                        color: message['isUser'] ? Colors.white : Colors.black,
                       ),
                     ),
                   ),

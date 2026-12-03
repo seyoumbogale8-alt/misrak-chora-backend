@@ -1,0 +1,5 @@
+﻿Backend API       : https://misrak-chora-backend.onrender.com
+Flutter Web Link  : file:///C:/Users/eastc/east_command_hospital_ai/flutter_app/build/web/index.html
+Flutter Web Folder: C:\Users\eastc\east_command_hospital_ai\flutter_app\build\web
+Flutter APK Link  : file:///C:/Users/eastc/east_command_hospital_ai/flutter_app/build/app/outputs/flutter-apk/app-release.apk
+Flutter APK File  : C:\Users\eastc\east_command_hospital_ai\flutter_app\build\app\outputs\flutter-apk\app-release.apk

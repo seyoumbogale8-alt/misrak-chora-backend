@@ -1,26 +1,33 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'firebase_options.dart';
-import 'screens/hospital_info_screen.dart';
 import 'screens/consultation_screen.dart';
+import 'screens/google_sign_in_screen.dart';
+import 'screens/hospital_info_screen.dart';
 import 'services/chat_guardrails.dart';
+import 'services/chat_responses.dart';
 import 'services/offline_medical_triage.dart';
+import 'services/offline_hospital_info.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const MisrakChoraApp());
 }
 
 class MisrakChoraApp extends StatelessWidget {
-  const MisrakChoraApp({super.key});
+  const MisrakChoraApp({super.key, this.authStateChanges});
+
+  final Stream<User?>? authStateChanges;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +45,31 @@ class MisrakChoraApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const ClinicalChatScreen(),
+      home: _AuthenticationGate(authStateChanges: authStateChanges),
+    );
+  }
+}
+
+class _AuthenticationGate extends StatelessWidget {
+  const _AuthenticationGate({this.authStateChanges});
+
+  final Stream<User?>? authStateChanges;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: authStateChanges ?? FirebaseAuth.instance.authStateChanges(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final user = snapshot.data;
+        if (user == null) return const GoogleSignInScreen();
+        return ClinicalChatScreen(key: ValueKey(user.uid), user: user);
+      },
     );
   }
 }
@@ -57,11 +88,11 @@ class _ChatSession {
   });
 
   Map toJson() => {
-        "id": id,
-        "title": title,
-        "isIcd11Mode": isIcd11Mode,
-        "messages": messages,
-      };
+    "id": id,
+    "title": title,
+    "isIcd11Mode": isIcd11Mode,
+    "messages": messages,
+  };
 
   factory _ChatSession.fromJson(Map json) {
     final rawMsgs = json["messages"];
@@ -87,29 +118,99 @@ class _ChatSession {
 
 const List kOfflineMedicalTopics = [
   {
-    "category": "የሰውነት አካላት ንጽጽር (ጤናማ vs በሽታ)",
+    "category": "የሰውነት አካላት ንጽጽር",
     "name": "ሳንባ (Lungs)",
     "mode": "comparison",
     "healthyPhoto": "assets/lungs_healthy.png",
     "diseasedPhoto": "assets/lungs_diseased.png",
-    "healthyCaption": "ጤናማ ሳንባ (Healthy Lungs)",
-    "diseasedCaption": "በሲጋራ ወይም በበሽታ የተጎዳ ሳንባ (Diseased / Damaged Lungs)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• ሳንባ በደረት ውስጥ የሚገኙ ሁለት ለስላሳና የአየር ከረጢቶች (Alveoli) የያዙ የሰውነት አካላት ናቸው።\n"
-        "• ዋና ተግባራቸው ከምንተነፍሰው አየር ኦክስጅንን ወደ ደም ዝውውር ማስገባት እና ከሰውነት የሚመጣውን ካርቦን ዳይኦክሳይድ ማስወጣት ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• የሲጋራ ጭስ፣ አቧራ እና መርዛማ ጋዞች የሳንባ ሕብረ ሕዋሳትን ቀስ በቀስ ያቃጥላሉ ወይም ይጎዳሉ።\n"
-        "• እንደ ሳምባ ምች (Pneumonia)፣ ቲቢ (Tuberculosis)፣ ሥር የሰደደ ብሮንካይተስ/COPD እና የሳንባ ካንሰር ያሉ በሽታዎች የሳንባን ስራ ያዳክማሉ።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የደረት ህመም ወይም ጥብደት፣ የትንፋሽ ድምጽ መቀየር እና ፈጣን ድካም ሊታዩ ይችላሉ።\n"
-        "• ህክምና ካልተደረገ የደም ኦክስጅን ማነስ፣ ሥር የሰደደ የመተንፈስ ችግር እና ከባድ የሕይወት ስጋት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• ሲጋራ ማጨስንና የጭስ አካባቢዎችን ሙሉ በሙሉ ማስወገድ።\n"
-        "• ንጹሕ አየር ማግኘት፣ አዘውትሮ አካላዊ እንቅስቃሴ ማድረግ እና የንጽህና ጥንቃቄዎችን መጠበቅ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• ሳል ወይም የትንፋሽ ችግር ከተከሰተ ሳይዘገዩ ወደ ጤና ተቋም በመሄድ መመርመር።\n"
-        "• በሐኪም የታዘዙ መድኃኒቶችን በአግባቡና እስኪጠናቀቁ ድረስ መውሰድ፣ ሲጋራን ሙሉ በሙሉ ማቆም እና የድንገተኛ ምልክቶች (ከባድ የትንፋሽ እጥረት፣ ደም የቀላቀለ ሳል፣ የደረት ህመም) ሲታዩ አስቸኳይ ህክምና ማግኘት።",
+    "healthyCaption": "ጤናማ ሳንባ",
+    "diseasedCaption": "በሲጋራ የተጎዳ ሳንባ",
+    "guide": "1. መግቢያና ምንነት\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "ሳንባ (Lungs)",
+        "guide": "1. መግቢያና ምንነት\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "English": {
+        "name": "Lungs",
+        "guide": "1. Introduction & Overview — Lungs\n• The lungs are vital respiratory organs inside the chest that bring oxygen from inhaled air into the bloodstream and remove carbon dioxide from the body.\n• Healthy lungs are elastic and contain millions of tiny air sacs (alveoli) that ensure body tissues receive steady oxygen.\n\n2. Transmission & Causes\n• Airborne bacteria, viruses, and other germs (such as pneumonia and tuberculosis) can cause direct lung infections.\n• Tobacco smoke, air pollution, dust, and chemical fumes gradually damage lung tissue and airways.\n\n3. Symptoms & Complications\n• Persistent cough (dry or with phlegm), shortness of breath, chest pain or tightness, fever, or unexplained weight loss may occur.\n• Without timely care, complications can include low blood oxygen, chronic lung disease, or severe respiratory distress.\n\n4. Prevention\n• Avoid smoking completely and stay away from second-hand smoke.\n• Keep indoor and workplace air clean, wear masks when exposed to dust or smoke, wash hands regularly, and stay up to date on recommended vaccinations.\n\n5. What to Do After Exposure / Diagnosis\n• Seek immediate hospital care for severe shortness of breath, chest pain, coughing blood, or high fever.\n• Take prescribed medications for the full duration advised by your clinician and attend follow-up checkups.",
+      },
+      "ትግርኛ": {
+        "name": "ሳንባ",
+        "guide": "1. መእተዊን ትርጉምን — ሳንባ\n• ሳንባ ኣብ ውሽጢ ሕቑፊ ዝርከብ ቀንዲ ኣካል ምስትንፋስ ኮይኑ፡ ካብ እንስትንፍሶ ኣየር ኦክስጅን (O2) ናብ ደም የእቱ፡ ካብ ሰብነት ዝወጸ ካርቦን ዳይኦክሳይድ (CO2) ድማ ናብ ወጻኢ የውጽእ።\n• ጥዑይ ሳንባ ልስሉስን ተጣጣፍን ኮይኑ፡ ብሚልዮናት ዝቑጸሩ ናእሽቱ ከረጢታት ኣየር (Alveoli) ኣለዎ፡ እዚ ድማ ኣካላት ሰብነት እኹል ኦክስጅን ክረኽቡ ይሕግዝ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብኣየር ዝመሓላለፉ ባክተርያታት፡ ቫይረሳትን ፈንገሳትን (ንኣብነት ኒሞንያን ቲቢን) ቀጥታ ናይ ሳንባ ረኽሲ የስዕቡ።\n• ትኪ ሽጋራ፡ ብከላ ኣየር፡ ሓመድን ኬሚካላትን ብቀስታ ንሕብረ ህዋሳት ሳንባ ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ዘይቋርጽ ስዓል፡ ምሕጻር ትንፋስ ወይ ቀልጢፍካ ምድካም፡ ቃንዛ ወይ ምጥባቕ ኣብ ሕቑፊ፡ ረስኒ ወይ ምንካይ ክብደት ክርአ ይኽእል።\n• ሕክምና እንተዘይተገይሩ፡ ሕጽረት ኦክስጅን፡ ስር ዝሰደደ ሕማም ሳንባ ወይ ከቢድ ጸገም ምስትንፋስ ከስዕብ ይኽእል።\n\n4. ምክልኻል\n• ሽጋራ ምሉእ ብምሉእ ዘይምትካኽን ካብ ትኪ ሽጋራ ምርሓቕን።\n• ኣየር ገዛን ቦታ ስራሕን ጽሩይ ምግባር፡ ኣድላዪ ኮይኑ ምስ ዝርከብ ማስክ ምጥቃም፡ ኢድ ምሕጻብን ክታበት ብግቡእ ምውሳድን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ከቢድ ሕጽረት ትንፋስ፡ ቃንዛ ሕቑፊ፡ ደም ዝሓወሰ ስዓል ወይ ልዑል ረስኒ እንተሃልዩ ቀልጢፍካ ናብ ሆስፒታል ምኻድ።\n• ዝተኣዘዙ መድሃኒታት ከየቋረጽካ ምውሳድን ምክትታል ምግባርን።",
+      },
+      "Afaan Oromoo": {
+        "name": "Sombaa",
+        "guide": "1. Seensa fi Maalummaa — Sombaa\n• Sombaan qaama hargansuu qoma keessatti argamu yoo ta'u, qilleensa afuuffannu keessaa oksijiinii (O2) gara dhiigaatti dabarsa, kaarboon daayi'oksaayidii (CO2) ammoo gara alaatti baasa.\n• Sombaan fayyaa qabu laafaa fi daddabaa ta'ee, qalqalloo qilleensaa miliyoonaan lakkaa'aman (Alveoli) qabaachuun qaamni oksijiinii gahaa akka argatu godha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Baakteeriyaa, vaayirasii fi jarmoota qilleensaan daddarban (fkn. Dhukkuba Sombaa / Pneumonia fi TB) infekshinii sombaa fidu.\n• Aara sigaaraa, faalama qilleensaa, awwaaraa fi keemikaalota yeroo dheeraa keessatti tishuu sombaa miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Qufaa walirraa hin cinne, hargansuu ciccituu ykn dafanii dadhabuu, dhukkubbii ykn dhiphina qomaa, ho'ina qaamaa fi ulfaatinni hir'achuu mul'achuu danda'a.\n• Yoo dafanii hin yaalamne, hanqina oksijiinii, dhukkuba sombaa yeroo dheeraa fi rakkina hargansuu cimaa fiduu danda'a.\n\n4. Ittisa\n• Sigaaraa xuuxuu guutummaatti dhiisuu fi aara sigaaraa irraa fagaachuu.\n• Qilleensa manaa fi bakka hojii qulqulleessuu, yeroo barbaachisutti maaskii fayyadamuu, harka dhiqachuu fi talaallii fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Hanqina hargansuu cimaa, dhukkubbii qomaa, qufaa dhiiga qabu ykn ho'ina qaamaa guddaa yoo argame dafanii gara hospitaalaa deemu.\n• Qoricha ogeessaan ajajame osoo addaan hin kutin sirriitti fudhachuu fi hordoffii gochuu.",
+      },
+      "Afar": {
+        "name": "Rooli",
+        "category": "Gersi Qokolih Kaxxamta",
+        "guide": "1. Ayroorih Xaylo\n• Rooli sanduqih addat yan nefisih gersi kinni; nefisne way uksijiini (O2) xoxxoh gexot culsa, kaarboon daayi'oksaayidi (CO2) kay qellih fanah yeyyee.\n• Maqarroh yan rooli laafah yanih, miliyoonah tekkek dumaay uksijiini xoxxoh gexot yeyye uwwayti (Alveoli) le.\n\n2. Geytimta Kee Sababoota\n• Cawwih gexot geytima bakteeriya, fayrus kee faylas (meqe leemah niimooniyaay tiibi) roolih cawwih sababa yakkal.\n• Sigaarah qiddi, cawwih wasak, biro kee keemikaalitte roolih gersi wakti gexot bayissa.\n\n3. Malaalah Kee Umaane\n• Maqarroh akko qara (kooroh yanih annah cawwih akko), nefis xiqso kee daggaawuh madik, sanduqih xiqso kee caddo, ni'o kee laqoh madik yable.\n• Dawa hinne way uksijiin xiqso, dumak nefisih biyak (COPD) kee kaxxa nefisih cawwih yakkal.\n\n4. Waariso\n• Sigaara gexot uqbinna, lammat gaba qiddik (second-hand smoke) qaffot.\n• Buqreh kee taamah araca cawwi saytunnoys, qiddi kee biro ayroorih way maask (mask) xoros, gaba culus kee waqdi le taqbi gey.\n\n5. Kulli Geytimte Way Maay Abna?\n• Kaxxa nefis xiqso, sanduqih xiqso, akko biltat luk yable gersi kaxxa ni'o yable way saqal hospitaal gex.\n• Daktari meqe dawa (antibayootik annah tiibih dawa) hinne way uqbi kee xexxa gey.",
+        "healthyCaption": "Maqarroh Yan Rooli",
+        "diseasedCaption": "Sigaara Anni Biyakih Bayise Rooli",
+      },
+      "Somali": {
+        "name": "Sambabka",
+        "guide": "1. Hordhac iyo Macnaha — Sambabka\n• Sambabku waa xubinta ugu muhiimsan ee neefsashada oo ku taal laabta, waxayna ogsijiinta (O2) ka soo qaaddaa hawada la neefsado iyadoo gelisa dhiigga, halka ay kaarboon laba-ogsaydh (CO2) ka saarto jirka.\n• Sambabka caafimaadka qaba waa mid dabacsan oo leh malaayiin kiishash yar yar oo hawo ah (Alveoli) kuwaas oo hubiya in unugyada jirku helaan ogsijiin ku filan.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Bakteeriyada, fayrasyada iyo jeermiska hawada la isugu gudbiyo (sida oof-wareenka/Pneumonia iyo qaaxada/TB) waxay keenaan caabuq sambabka ah.\n• Qiiqu sigaarka, wasakhowga hawada, boodhka iyo kiimikooyinka ayaa si tartiib ah u dhaawaca unugyada sambabka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Qufac joogto ah, neefsashada oo ku dhegta ama daal degdeg ah, xanuun ama ciriiri laabta ah, qandho ama miisaanka oo yaraada ayaa laga yaabaa inay muuqdaan.\n• Haddii aan la daweyn waxaa iman kara ogsijiin yari, cudur sambabka ah oo daba dheeraada ama dhibaato neefsasho oo halis ah.\n\n4. Ka-hortagga\n• Ka fogaanshaha sigaarka gabi ahaanba iyo ka fogaanshaha qiiqa sigaarka ee dadka kale cabbaan.\n• Nadaafadda hawada guriga iyo goobta shaqada, xirashada maaskaro marka boodh ama qiiq jiro, gacmaha oo la dhaqo iyo qaadashada tallaalka.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Raadi daryeel caafimaad oo degdeg ah haddii aad aragto neefsasho la'aan daran, xanuun laabta ah, qufac dhiig leh ama qandho sare.\n• Qaado dawooyinka uu dhakhtarku qoray ilaa ay ka dhammaadaan oo samee la socosho caafimaad.",
+      },
+      "Sidaamu": {
+        "name": "Lungs",
+        "guide": "1. Egoo nna Horo\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Sai Danna nna Korkaata\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaatanna Qarra\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Agaroosha\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Lungs",
+        "guide": "1. Geeshshaanne Birshsha\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaatatanne Metota\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Lungs",
+        "guide": "1. መግቢያና ትርጉም\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Hadiyya": {
+        "name": "Lungs",
+        "guide": "1. Xaafammi nna Hooro\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Higgi nna Korkaata\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaatta nna Qarra\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Gaammotho": {
+        "name": "Lungs",
+        "guide": "1. Dohuwaanne Birshsha\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaatatanne Metota\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Kambaatissata": {
+        "name": "Lungs",
+        "guide": "1. Xaafammi nna Hooro\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Higgi nna Korkaata\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaatta nna Qarra\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Gede'uffa": {
+        "name": "Lungs",
+        "guide": "1. Seensa nna Maalummaa\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Karaa Daddarbaa nna Sababoota\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Mallattoolee nna Rakkoolee\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Ittisa\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "ስልጥኛ": {
+        "name": "Lungs",
+        "guide": "1. መግቢያና ትርጉም\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Kafi Noono": {
+        "name": "Lungs",
+        "guide": "1. Macciishsha nna Birshsha\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Malaataa nna Metota\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Naagiishsha\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Lungs",
+        "guide": "1. Kwinyo kede Tiye\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Yo Ma Cwalo kede Kelo\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Nyutho kede Peco\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Gwoko\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Ka Omak Ngo Ma Timo?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "Thok Naath": {
+        "name": "Lungs",
+        "guide": "1. Cok Teke kede Tië̈t\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. Nyuthni kede Jië̃̃n\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. Gwɔ̃̃k\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "በርታኛ": {
+        "name": "Lungs",
+        "guide": "1. መግቢያና ትርጉም\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Lungs",
+        "guide": "1. መግቢያና ትርጉም\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Lungs",
+        "guide": "1. መግቢያና ትርጉም\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+      },
+    },
   },
   {
     "category": "የመተንፈሻ አካላት መረጃ",
@@ -117,68 +218,281 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/Resparatory.png",
     "photoCaption": "የመተንፈሻ አካላት አወቃቀር፣ ጉዳቶችና ጥንቃቄ (Respiratory Tract)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• የመተንፈሻ አካላት (Respiratory Tract) የአፍንጫ ቀዳዳን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ የአየር ቅርንጫፎችን (Bronchi & Bronchioles) እና ሳንባን ያካትታሉ።\n"
-        "• ጤናማ በሚሆኑበት ጊዜ አየር በቀላሉ ወደ ውስጥ እንዲገባና እንዲወጣ ያደርጋሉ፣ እንዲሁም አቧራ፣ ጭስና ተህዋሲያንን ያጣራሉ ወይም ያስወግዳሉ።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• በቫይረስና በባክቴሪያ ኢንፌክሽኖች (እንደ ጉንፋን፣ የጉሮሮ ኢንፌክሽን፣ ብሮንካይተስ፣ ሳምባ ምች ወይም ቲቢ) የመተንፈሻ መንገድ ሊቆጣ ወይም ሊያብጥ ይችላል።\n"
-        "• በሲጋራ ጭስ፣ በአየር ብክለት፣ በአለርጂ ወይም በአስም ምክንያት የአየር መተላለፊያ ቱቦዎች ሊጠቡ ወይም በንፍጥ ሊሞሉ ይችላሉ።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• የጉሮሮ ህመም ወይም ጭርጭር ማለት፣ ሳል፣ ንፍጥ፣ የትንፋሽ ማጠር፣ የደረት ጥብደት ወይም የማስተንፈስ ድምጽ (Wheezing) ሊከሰቱ ይችላሉ።\n"
-        "• ችግሩ ከተባባሰ የአየር ዝውውር በመቀነስ የኦክስጅን እጥረት፣ ከባድ የመተንፈስ ድካም ወይም የሕይወት ስጋት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• እጅን በሳሙናና በውሃ በመደበኛነት መታጠብ፣ በሽታ ያለባቸው ሰዎች ጋር ሲቀራረቡ ጥንቃቄ ማድረግ እና ሲጋራና ጭስን ማስወገድ።\n"
-        "• የአየር ብክለትን መቀነስ፣ በቂ የአየር ዝውውር ያለው ቦታ መጠቀም እና የአለርጂ ቀስቃሽ ነገሮችን ማወቅና ማስወገድ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• በቂ ውሃና ፈሳሽ መጠጣት፣ ማረፍ እና የሕክምና ባለሙያ ምክር በአግባቡ መከተል።\n"
-        "• የትንፋሽ ማጠር፣ ከፍተኛ ትኩሳት፣ የደረት ህመም/ጥብደት፣ ደም የቀላቀለ ሳል ወይም ምልክቶች እየባሱ ሲሄዱ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+    "guide": "1. መግቢያና ምንነት\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የመተንፈሻ አካላት (Respiratory Tract)",
+        "guide": "1. መግቢያና ምንነት\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "English": {
+        "name": "Respiratory Tract",
+        "guide": "1. Introduction & Overview — Respiratory Tract\n• The respiratory tract includes the nose, nasal passages, throat, windpipe (trachea), bronchi, and lungs.\n• It filters, warms, and humidifies air as it moves into the lungs for gas exchange.\n\n2. Transmission & Causes\n• Respiratory viruses and bacteria spread easily through coughing/sneezing droplets or contaminated hands and surfaces.\n• Dust, smoke, allergens, and sudden air irritation can inflame the airways.\n\n3. Symptoms & Complications\n• Sore or dry throat, sneezing, nasal congestion or discharge, cough, hoarseness, and fever are common.\n• If infection spreads deeper, it can lead to bronchitis or pneumonia.\n\n4. Prevention\n• Cover your mouth and nose with your elbow or a tissue when coughing or sneezing and dispose of tissues safely.\n• Wash hands frequently with soap and water, reduce smoke/dust exposure, and ventilate crowded spaces.\n\n5. What to Do After Exposure / Diagnosis\n• Get adequate rest and fluids, and avoid taking unprescribed antibiotics on your own.\n• Seek prompt medical care if you develop shortness of breath, chest pain, persistent high fever, or worsening symptoms.",
+      },
+      "ትግርኛ": {
+        "name": "ኣካላት ምስትንፋስ",
+        "guide": "1. መእተዊን ትርጉምን — ኣካላት ምስትንፋስ\n• ኣካላት ምስትንፋስ ንኣፍንጫ፡ ጎረሮ፡ መትረብ ኣየር (Trachea)፡ ብሮንካይን ሳንባን ዘጠቓልል ስርዓት እዩ።\n• ኣየር ብምጽራይ፡ ብምምዋቕን ርጥብነት ብምሃብን ናብ ሳንባ ብድሕንነት ክኣቱ ይገብር።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ቫይረሳትን ባክተርያታትን ምስትንፋስ ብምስዓል ወይ ብምህንጣስ ኣብ ዝወጽእ ጠብታታትን ብምትንካፍን ብቐሊሉ ይመሓላለፉ።\n• ሓመድ፡ ትኪ፡ ኣለርጂን ሃንደበታዊ ለውጢ ኣየርን ንመተሓላለፊ ኣየር የቚጥዑ።\n\n3. ምልክታትን ሳዕቤናትን\n• ቃንዛ ወይ ምድራቕ ጎረሮ፡ ምህንጣስ፡ ምዕጻው ኣፍንጫ፡ ስዓል፡ ምቕያር ድምጽን ረስንን ይርአ።\n• እቲ ረኽሲ ናብ ታሕታይ ክፋል እንተተዘርጊሑ ብሮንካይተስ ወይ ኒሞንያ ከስዕብ ይኽእል።\n\n4. ምክልኻል\n• ኣብ እዋን ስዓል ወይ ምህንጣስ ኣፍን ኣፍንጫን ብኲርናዕ ኢድ ወይ ብቲሹ ምሽፋን።\n• ኢድ ብሳሙናን ማይን ምሕጻብ፡ ትኪን ሓመድን ምንካይን ኣየር ምዝዋርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• እኹል ዕረፍትን ፈሳስን ምውሳድ፡ ብሓኪም ዘይተኣዘዘ ኣንቲባዮቲክ ዘይምውሳድ።\n• ሕጽረት ትንፋስ፡ ቃንዛ ሕቑፊ፡ ቀጻሊ ልዑል ረስኒ ወይ ምግዳድ ምልክታት እንተሃልዩ ቀልጢፍካ ናብ ትካል ጥዕና ምኻድ።",
+      },
+      "Afaan Oromoo": {
+        "name": "Qaamolee Hargansuu",
+        "guide": "1. Seensa fi Maalummaa — Qaamolee Hargansuu\n• Qaamoleen hargansuu funyaan, qoonqoo, ujummoo qilleensaa (trachea), birookaayii fi sombaa of keessaa qabu.\n• Qilleensa calaluun, ho'isuu fi jiidhessuun gara sombaatti nagaan akka seenu godhu.\n\n2. Karaa Daddarbaa fi Sababoota\n• Vaayirasii fi baakteeriyaan hargansuu qufa'uu fi haxxifachuun, ykn tuqaa fi meeshaalee faalaman irraa salphaatti daddarbu.\n• Awwaaraa, aara, alarjii fi jijjiiramni qilleensaa tasa ujummoo hargansuu aarsuu danda'a.\n\n3. Mallattoolee fi Rakkoolee\n• Dhukkubbii ykn goguu qoonqoo, haxxifachuu, cufamuu funyaanii, qufaa, sagalee jijjiiramuu fi ho'ina qaamaa mul'atu.\n• Infekshinichi gara gadiitti yoo babal'ate birookaayitii ykn dhukkuba sombaa fiduu danda'a.\n\n4. Ittisa\n• Yeroo qufa'an ykn haxxifatan afaanii fi funyaan ciqilee harkaatiin ykn tishuun haguuguu.\n• Harka saamunaa fi bishaaniin yeroo hunda dhiqachuu, aaraa fi awwaara hir'isuu fi qilleensa gaarii argachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Boqonnaa fi dhangala'aa gahaa fudhachuu; qoricha ogeessaan hin ajajamne ofii keenyaaf hin fudhatin.\n• Hanqina hargansuu, dhukkubbii qomaa, ho'ina qaamaa guddaa ykn mallattoon yoo hammaate dafanii gara dhaabbata fayyaa deemu.",
+      },
+      "Afar": {
+        "name": "Nefisih Gersi",
+        "category": "Nefisih Gersi Oyti",
+        "guide": "1. Ayroorih Xaylo\n• Nefisih gersi sonih, sonih gexot, qunqa, cawwih gexot (Trachea), birunkay kee rooli yable nizaami kinni.\n• Cawwi saytunnoysuh, kulusuh kee ramad leemah roolih fanah yeyye.\n\n2. Geytimta Kee Sababoota\n• Nefisih fayrus kee bakteeriya qara waqdi kaxxa cawwih biltat luk, gaba luk annah wasak leemah gersi luk gexot geytima.\n• Biro, qiddi, alarji kee cawwih biddo nefisih gexot yeyye.\n\n3. Malaalah Kee Umaane\n• Qunqah xiqso kee kooro, qara, sonih caddo kee biltat, cawwih biddo kee ni'o yable.\n• Cawwi gersi fanah yeyye way birunkaytis annah niimooniya yakkal.\n\n4. Waariso\n• Qara waqdi af kee soni gaba qaffah annah tishuuh luk qaffah kee tishu meqe leemah qallay.\n• Gaba saabuun kee lee luk taqdi gey, qiddi kee biro xiqsoys kee gexot cawwi saytunnoys.\n\n5. Kulli Geytimte Way Maay Abna?\n• Meqe sissik kee lee uqbi; daktari hinne way antibayootik uma leemah hin uqbin.\n• Nefis xiqso, sanduqih xiqso, kaxxa ni'o annah akko gersi yable way saqal cawwih buxa gex.",
+        "photoCaption": "Nefisih Gersi Oyti Kee Waariso",
+      },
+      "Somali": {
+        "name": "Jirka Neefsashada",
+        "guide": "1. Hordhac iyo Macnaha — Jirka Neefsashada\n• Jirka neefsashadu wuxuu ka kooban yahay sanka, dhuunta, dhuunta hawada (trachea), laamaha hawada iyo sambabka.\n• Wuxuu sifeeyaa, kululeeyaa oo qoyaan siiyaa hawada si ay nabad ugu gaarto sambabka.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Fayrasyada iyo bakteeriyada neefsashada waxay si fudud ugu gudbaan dhibcaha qufaca/hindhisada, taabashada ama walxaha wasakhowday.\n• Boodhka, qiiqa, xasaasiyadda iyo isbeddelka degdegga ah ee hawada ayaa xanaajiya marin-haweedka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Cune-xanuun ama qallal, hindhiso, san-xirmo ama dareere, qufac, codka oo isbeddela iyo qandho ayaa dhaca.\n• Haddii caabuqu ku fido qaybta hoose wuxuu keeni karaa oof-wareen ama caabuqa sambabka.\n\n4. Ka-hortagga\n• Ku dabool afka iyo sanka suxulka ama unug marka aad qufacdo ama hindhisto.\n• Gacmaha ku dhaq saabuun iyo biyo, yaree qiiqa iyo boodhka, kana hawoobi meelaha ciriiriga ah.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Qaado nasasho iyo dareere ku filan, hana qaadan antibiyootik uusan dhakhtar qorin.\n• Raadi daryeel caafimaad oo degdeg ah haddii neefsashada kugu adkaato, xanuun laabta ah ama qandho joogto ah ku hayso.",
+      },
+      "Sidaamu": {
+        "name": "Respiratory Tract",
+        "guide": "1. Egoo nna Horo\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Sai Danna nna Korkaata\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaatanna Qarra\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Agaroosha\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Respiratory Tract",
+        "guide": "1. Geeshshaanne Birshsha\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaatatanne Metota\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Respiratory Tract",
+        "guide": "1. መግቢያና ትርጉም\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Hadiyya": {
+        "name": "Respiratory Tract",
+        "guide": "1. Xaafammi nna Hooro\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Higgi nna Korkaata\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaatta nna Qarra\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Gaammotho": {
+        "name": "Respiratory Tract",
+        "guide": "1. Dohuwaanne Birshsha\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaatatanne Metota\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Kambaatissata": {
+        "name": "Respiratory Tract",
+        "guide": "1. Xaafammi nna Hooro\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Higgi nna Korkaata\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaatta nna Qarra\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Gede'uffa": {
+        "name": "Respiratory Tract",
+        "guide": "1. Seensa nna Maalummaa\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Karaa Daddarbaa nna Sababoota\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Mallattoolee nna Rakkoolee\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Ittisa\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "ስልጥኛ": {
+        "name": "Respiratory Tract",
+        "guide": "1. መግቢያና ትርጉም\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Kafi Noono": {
+        "name": "Respiratory Tract",
+        "guide": "1. Macciishsha nna Birshsha\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Malaataa nna Metota\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Naagiishsha\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Respiratory Tract",
+        "guide": "1. Kwinyo kede Tiye\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Yo Ma Cwalo kede Kelo\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Nyutho kede Peco\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Gwoko\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Ka Omak Ngo Ma Timo?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "Thok Naath": {
+        "name": "Respiratory Tract",
+        "guide": "1. Cok Teke kede Tië̈t\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. Nyuthni kede Jië̃̃n\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. Gwɔ̃̃k\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "በርታኛ": {
+        "name": "Respiratory Tract",
+        "guide": "1. መግቢያና ትርጉም\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Respiratory Tract",
+        "guide": "1. መግቢያና ትርጉም\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Respiratory Tract",
+        "guide": "1. መግቢያና ትርጉም\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+      },
+    },
   },
   {
-    "category": "የሰውነት አካላት ንጽጽር (ጤናማ vs በሽታ)",
+    "category": "የሰውነት አካላት ንጽጽር",
     "name": "ጉበት (Liver — ንጹሕ ጉበት vs በመጠጥ የተጎዳ)",
     "mode": "comparison",
     "healthyPhoto": "assets/liver_healthy.png",
     "diseasedPhoto": "assets/liver_diseased.png",
-    "healthyCaption": "ንጹሕ እና ጤናማ ጉበት (Healthy / Clean Liver)",
-    "diseasedCaption": "በመጠጥ (አልኮል) ወይም በበሽታ የተጎዳ ጉበት (Alcohol-Damaged Liver)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• ጉበት ከደም ውስጥ መርዛማ ነገሮችን የሚያጣራ፣ ምግብን ለመፈጨት የሚረዳ ሀሞት የሚያመርት፣ ስኳርና ቪታሚኖችን የሚያከማች እና የደም መርጋትን የሚደግፍ ዋና የውስጥ አካል ነው።\n"
-        "• ጤናማና ንጹሕ ጉበት ለስላሳ እና የተስተካከለ ቅርጽ ያለው ሲሆን ተግባሩን ያለ እንቅፋት ያከናውናል።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• የአልኮል (መጠጥ) አዘውትሮ መጠጣት፣ የሄፓታይተስ ቫይረሶች ወይም የስብ መከማቸት የጉበት ሕዋሳትን ይጎዳሉ።\n"
-        "• መጀመሪያ የስብ መከማቸት (Fatty Liver)፣ ከዚያ እብጠት (Hepatitis) እና ቆይቶም ጠባሳ/ሰርሆሲስ (Cirrhosis) ሊፈጠር ይችላል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• የላይኛው የሆድ ህመም፣ ማቅለሽለሽ ወይም ማስታወክ፣ የዓይን ነጭ ክፍል ወይም ቆዳ ቢጫ መሆን (Jaundice)፣ የሆድ ወይም የእግር እብጠት እና ድካም ሊታዩ ይችላሉ።\n"
-        "• ጉዳቱ ሲባባስ የጉበት ድካም (Liver Failure)፣ ከባድ ደም መፍሰስ ወይም የንቃተ ህሊና መቀነስ ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የአልኮል መጠጥን ማቆም ወይም መገደብ፣ ባዶ ሆድ ላይ አለመጠጣት፣ የተመጣጠነ ምግብ መመገብ እና ለሄፓታይተስ B ጥንቃቄ/ክትባት ማድረግ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• አልኮልን ሙሉ በሙሉ ማቆም፣ ሐኪም ሳያማክሩ በጉበት ላይ ጫና የሚፈጥሩ መድኃኒቶችን አለመውሰድ እና ቢጫነት ወይም እብጠት ሲታይ ፈጣን ህክምና ማግኘት።",
+    "healthyCaption": "ንጹሕ እና ጤናማ ጉበት",
+    "diseasedCaption": "በመጠጥ የተጎዳ ጉበት",
+    "guide": "1. መግቢያና ምንነት\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+    "translations": {
+      "አማርኛ": {
+        "name": "ጉበት (Liver — ንጹሕ ጉበት vs በመጠጥ የተጎዳ)",
+        "guide": "1. መግቢያና ምንነት\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "English": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Introduction & Overview — Liver (Healthy Liver vs Alcohol-Damaged Liver)\n• The liver digests nutrients, detoxifies harmful substances, balances blood sugar, and produces essential proteins. A healthy liver supports metabolism and energy.\n\n2. Transmission & Causes\n• Heavy and frequent alcohol use can cause fatty liver, inflammation, and scarring (cirrhosis). Viral hepatitis (B and C) and certain medicines can also harm the liver.\n\n3. Symptoms & Complications\n• Yellowing of eyes or skin (jaundice), upper right abdominal pain or swelling, poor appetite, nausea, and fatigue may occur. Advanced damage risks liver failure.\n\n4. Prevention\n• Stop or avoid alcohol completely and avoid heavy drinking. Get Hepatitis B vaccination, avoid sharing sharp items, and use medicines only as prescribed.\n\n5. What to Do After Exposure / Diagnosis\n• Stop alcohol immediately and completely, and avoid unprescribed drugs. Seek urgent hospital care for jaundice, abdominal swelling, or persistent vomiting.",
+      },
+      "ትግርኛ": {
+        "name": "ጉበት",
+        "guide": "1. መእተዊን ትርጉምን — ጉበት\n• ጉበት ምግብ ብምውሓድ፡ መርዛማ ነገራት ብምጽራይ፡ ጸቕጢ ሽኮር ብምምጥጣንን ጠቓሚ ፕሮቲናት ብምፍራይን ዝሰርሕ ቀንዲ ኣካል እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብዝሒ ኣልኮል ምስታይ፡ ቫይረሳት ሄፐታይተስ (Bን Cን) ከምኡውን ዘይተኣዘዙ መድሃኒታት ንጉበት ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ቢጫነት ዓይንን ቆርበትን፡ ቃንዛ ወይ ሕበጥ ኣብ የማናይ ላዕላይ ከብዲ፡ ምሕጻር ድሌት ምግቢ፡ ድኻምን ምትፋእን ይርአ።\n\n4. ምክልኻል\n• ኣልኮል ምቚራጽ፡ ክታበት ሄፐታይተስ ምውሳድ፡ ስለታማ ነገራት ዘይምክፋልን መድሃኒት ብትእዛዝ ሓኪም ጥራይ ምጥቃምን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ኣልኮል ብቕልጡፍን ምሉእ ብምሉእን ምቚራጽ፡ ቢጫነት ወይ ሕበጥ ከብዲ ምስ ዝርአ ቀልጢፍካ ናብ ሆስፒታል ምኻድ።",
+      },
+      "Afaan Oromoo": {
+        "name": "Tiruu",
+        "guide": "1. Seensa fi Maalummaa — Tiruu\n• Tiruun qaama nyaata bullessu, wantoota summaa'oo qulleessu, sukkaara dhiigaa madaalu fi pirootiinii barbaachisaa oomishu dha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhugaatii alkoolii baay'isuu, vaayirasii hepaataayitii (B fi C) fi qoricha ogeessaan hin ajajamne tiruu miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Diimaachuu/keelloo ta'uu ijaa fi gogaa, dhukkubbii ykn dhiita'uu garaa mirgaa, dhabamuu fedhii nyaataa fi dadhabbii mul'ata.\n\n4. Ittisa\n• Alkoolii guutummaatti dhiisuu, talaallii hepaataayitii fudhachuu, meeshaalee qara qaban waliif qooduu dhiisuu fi qoricha ajaja ogeessaan qofa fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Alkoolii yeruma sana dhiisuu fi yoo iji/gogaan keelloo ta'e ykn dhiita'uun garaa mudate dafanii gara hospitaalaa deemu.",
+      },
+      "Afar": {
+        "name": "Tiruu",
+        "category": "Gersi Qokolih Kaxxamta",
+        "guide": "1. Ayroorih Xaylo\n• Tiruu qunxo gexosuh, sumaq leemah saytunnoysuh, xoxxoh sukkari madaaluh kee meqe pirootiini uwwaysuh yan kaxxa gersi kinni. Maqarroh yan tiruu laqoh kee meetaaboolizmi dafeysa.\n\n2. Geytimta Kee Sababoota\n• Alkooli uqbi gersi tiruut suba yayse, ni'o kee duma yakkal. Hepaataaytis fayrus (B kee C) kee duma dawa tiruu bayissa.\n\n3. Malaalah Kee Umaane\n• Inti kee gogah maqarroh biddo (Jaundice), migdi sonah gersi xiqso annah caddo, qunxo uqbih dabe, qara kee daggaawuh yable. Dawa hinne way tiruu taama wawway yakkal.\n\n4. Waariso\n• Alkooli uqbi gersi gexot uqbinna; xiqso leemah annah uqbi luk hin uqbin. Hepaataaytis taqbi gey, qara leemah hin geysin kee dawa daktari amri luk uqbi.\n\n5. Kulli Geytimte Way Maay Abna?\n• Alkooli saqal kee gexot uqbi; daktari hinne way gersi dawa hin uqbin. Maqarroh biddo, gersi caddo annah qara yable way saqal dawa gey.",
+        "healthyCaption": "Saytun Kee Maqarroh Yan Tiruu",
+        "diseasedCaption": "Alkooli Anni Biyakih Bayise Tiruu",
+      },
+      "Somali": {
+        "name": "Beerka",
+        "guide": "1. Hordhac iyo Macnaha — Beerka\n• Beerku waa xubin muhiim ah oo burburiya cuntada, nadiifiya sunta, dheellitira sonkorta dhiiggaa, kanaas soo saara borotiin muhiim ah.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cabitaanka khamriga oo la badiyo, fayraska cagaarshowga (B iyo C) iyo dawooyinka aan dhakhtar qorin ayaa waxyeelleeya beerka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Cagaarshowga indhaha iyo maqaarka, xanuun ama barar caloosha midig, rabti la'aan, lalabo iyo daal ayaa lagu arkaa.\n\n4. Ka-hortagga\n• Joojinta khamriga gabi ahaanba, qaadashada tallaalka cagaarshowga, wadaagid la'aanta walxaha fiiqan iyo isticmaalka dawo uu dhakhtar qoray.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Jooji khamriga isla markiiba oo raadi daryeel isbitaal oo degdeg ah haddii cagaarshow ama barar caloosha ah soo baxo.",
+      },
+      "Sidaamu": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Egoo nna Horo\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Sai Danna nna Korkaata\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaatanna Qarra\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Agaroosha\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Geeshshaanne Birshsha\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaatatanne Metota\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "ጉራጊኛ": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. መግቢያና ትርጉም\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Hadiyya": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Xaafammi nna Hooro\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Higgi nna Korkaata\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaatta nna Qarra\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Gaammotho": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Dohuwaanne Birshsha\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaatatanne Metota\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Kambaatissata": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Xaafammi nna Hooro\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Higgi nna Korkaata\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaatta nna Qarra\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Agariishsha\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Gede'uffa": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Seensa nna Maalummaa\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Karaa Daddarbaa nna Sababoota\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Mallattoolee nna Rakkoolee\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Ittisa\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "ስልጥኛ": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. መግቢያና ትርጉም\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Kafi Noono": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Macciishsha nna Birshsha\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Malaataa nna Metota\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Naagiishsha\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Dha-Anywaa": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Kwinyo kede Tiye\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Yo Ma Cwalo kede Kelo\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Nyutho kede Peco\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Gwoko\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Ka Omak Ngo Ma Timo?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "Thok Naath": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. Cok Teke kede Tië̈t\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. Nyuthni kede Jië̃̃n\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. Gwɔ̃̃k\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "በርታኛ": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. መግቢያና ትርጉም\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. መግቢያና ትርጉም\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+      "ሀረሪኛ": {
+        "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "guide": "1. መግቢያና ትርጉም\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+      },
+    },
   },
   {
-    "category": "የሰውነት አካላት ንጽጽር (ጤናማ vs በሽታ)",
+    "category": "የሰውነት አካላት ንጽጽር",
     "name": "ኩላሊት (Kidneys — ጤናማ vs በሽታ ያጠቃው)",
     "mode": "comparison",
     "healthyPhoto": "assets/kidney_healthy.png",
     "diseasedPhoto": "assets/kidney_diseased.png",
-    "healthyCaption": "ጤናማ ኩላሊት (Healthy Kidney)",
-    "diseasedCaption": "በበሽታ ወይም በጉዳት የተጠቃ ኩላሊት (Diseased Kidney)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• ኩላሊቶች ደምን በማጣራት ተረፈ ምርቶችንና ትርፍ ፈሳሽን በሽንት የሚያስወግዱ ሁለት አስፈላጊ አካላት ናቸው።\n"
-        "• የውሃና የጨው/ማዕድን ሚዛንን ይጠብቃሉ፣ የደም ግፊትን ይቆጣጠራሉ እንዲሁም ቀይ የደም ሕዋሳት እንዲመረቱ ያግዛሉ።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• ከፍተኛ የደም ግፊት፣ የስኳር በሽታ፣ የኩላሊት ኢንፌክሽን፣ የኩላሊት ጠጠር ወይም የመድኃኒት አላግባብ አጠቃቀም ኩላሊቶችን ይጎዳሉ።\n"
-        "• የማጣራት አቅም ሲቀንስ ቆሻሻና ትርፍ ፈሳሽ በሰውነት ውስጥ ይከማቻሉ።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መለወጥ፣ ድካም፣ የምግብ ፍላጎት ማጣት እና ማቅለሽለሽ ሊታዩ ይችላሉ።\n"
-        "• ቁጥጥር ሳይደረግበት ከቆየ ሥር የሰደደ የኩላሊት በሽታ (Chronic Kidney Disease) እና የኩላሊት ስራ ማቆም ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የደም ግፊትንና የስኳር መጠንን በመደበኛነት መቆጣጠር፣ ጨው መቀነስ፣ በቂ ውሃ መጠጣት እና ያለሐኪም ትዕዛዝ የህመም ማስታገሻ አለማብዛት።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• የኩላሊት ምርመራ ማድረግ፣ የደም ግፊትና የስኳር መድኃኒቶችን በአግባቡ መውሰድ እና የእብጠት ወይም የሽንት ለውጥ ሲታይ ሐኪም ማማከር።",
+    "healthyCaption": "ጤናማ ኩላሊት",
+    "diseasedCaption": "በበሽታ የተጎዳ ኩላሊት",
+    "guide": "1. መግቢያና ምንነት\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+    "translations": {
+      "አማርኛ": {
+        "name": "ኩላሊት (Kidneys — ጤናማ vs በሽታ ያጠቃው)",
+        "guide": "1. መግቢያና ምንነት\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "English": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Introduction & Overview — Kidneys (Healthy vs Diseased)\n• The kidneys filter waste products and excess fluid from the blood into urine while balancing water, electrolytes, and blood pressure.\n\n2. Transmission & Causes\n• Uncontrolled high blood pressure and diabetes are leading causes of kidney damage. Repeated urinary infections, kidney stones, or unprescribed medicines can also harm them.\n\n3. Symptoms & Complications\n• Swelling around eyes, legs, or ankles, urine changes, fatigue, and shortness of breath may occur. Severe decline can cause waste buildup in the blood.\n\n4. Prevention\n• Control blood pressure and blood sugar, drink adequate clean water, reduce excess salt, and take medications only as prescribed.\n\n5. What to Do After Exposure / Diagnosis\n• Get blood, urine, and kidney function tests, follow treatment and diet advice closely, and seek prompt care for swelling or urine changes.",
+      },
+      "ትግርኛ": {
+        "name": "ኩላሊት",
+        "guide": "1. መእተዊን ትርጉምን — ኩላሊት\n• ኩላሊት ካብ ደም ጎሓፍን ትርፍ ፈሳስን ብሽንቲ የውጽእ፡ ሚዛን ማይን ጸቕጢ ደምን ድማ ይሕሉ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ልዑል ጸቕጢ ደምን ሕማም ሽኮርን እንተዘይተቈጻጸሩ፡ ተደጋጋሚ ረኽሲ ሽንትን እምኒ ኩላሊትን ንኩላሊት ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ሕበጥ ኣብ ዙርያ ዓይኒ፡ እግር ወይ ጨቈር፡ ለውጢ ሽንቲ፡ ድኻምን ሕጽረት ትንፋስን ክርአ ይኽእል።\n\n4. ምክልኻል\n• ጸቕጢ ደምን ሽኮርን ምቍጽጻር፡ እኹል ጽሩይ ማይ ምስታይ፡ ጨው ምንካይን መድሃኒት ብትእዛዝ ሓኪም ጥራይ ምውሳድን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• መርመራ ደም፡ ሽንትን ኩላሊትን ምግባር፡ ሕበጥ ወይ ለውጢ ሽንቲ ምስ ዝርአ ቀልጢፍካ ሓኪም ምምኽር።",
+      },
+      "Afaan Oromoo": {
+        "name": "Kale'",
+        "guide": "1. Seensa fi Maalummaa — Kale'\n• Kaleen xuraa fi dhangala'aa dhiiga keessa jiru fincaaniin baasa; madaallii bishaanii fi dhiibbaa dhiigaa eega.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhiibbaa dhiigaa ol'aanaa fi dhukkuba sukkaaraa to'achuu dhiisuu, infekshinii fincaanii deddeebi'uu fi dhagaa kalee kalee miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Dhiita'uu naannoo ijaa, miilaa ykn qurxummii, jijjiiramuu fincaanii, dadhabbii fi hargansuu ciccituu mul'achuu danda'a.\n\n4. Ittisa\n• Dhiibbaa dhiigaa fi sukkaara to'achuu, bishaan qulqulluu gahaa dhuguu, soogidda hir'isuu fi qoricha ajaja ogeessaan qofa fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Qorannoo dhiigaa, fincaanii fi kalee gochuu; dhiita'uun ykn jijjiiramni fincaanii yoo mul'ate dafanii ogeessa fayyaa mariisuu.",
+      },
+      "Afar": {
+        "name": "Kale'",
+        "category": "Gersi Qokolih Kaxxamta",
+        "guide": "1. Ayroorih Xaylo\n• Kale' xoxxoh addak wasak kee gersi lee fincaanih luk qellih fanah yeyyee. Laqoh lee, ma'din kee xoxxoh dhiibba madaali dafeysa.\n\n2. Geytimta Kee Sababoota\n• Kaxxa xoxxoh dhiibba kee sukkari biyak waqdi hinne way kale' bayissa. Fincaanih cawwi, xaba kee daktari hinne way dawa sababa yakkal.\n\n3. Malaalah Kee Umaane\n• Inti gersi, luk annah qara caddo, fincaanih uqbi annah biddo, daggaawuh kee nefis xiqso yable. Kaxxa bayiso wasak yaysa.\n\n4. Waariso\n• Xoxxoh dhiibba kee sukkari uqbi madaali, meqe saytun lee uqbi, caddo xiqsoys kee dawa daktari amri luk uqbi.\n\n5. Kulli Geytimte Way Maay Abna?\n• Xoxxoh, fincaan kee kale' taama madaali gey; dawa kee qunxo leemah meqe leemah gey. Caddo annah fincaan biddo yable way daktari gey.",
+        "healthyCaption": "Maqarroh Yan Kale'",
+        "diseasedCaption": "Biyak Anni Bayisih Bayise Kale'",
+      },
+      "Somali": {
+        "name": "Kelyaha",
+        "guide": "1. Hordhac iyo Macnaha — Kelyaha\n• Kelyuhu waxay ka sifayaan dhiigga wasakhda iyo dareeraha ziadka ah iyagoo u marinaya kaadida, waxayna ilaaliyaan dheelitirka biyaha iyo cadaadiska dhiigga.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Dhiig-karka aan la xakamayn iyo macaanka, caabuqa kaadida ee soo noqnoqda iyo dhagaxa kelyaha ayaa waxyeelleeya kelyaha.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Barar ku yimaadda indhaha agagaarkooda, lugaha ama anqawga, isbeddelka kaadida, daal iyo neefsasho gaaban ayaa dhici kara.\n\n4. Ka-hortagga\n• Xakamaynta dhiig-karka iyo sonkorta, cabbitaanka biyo nadiif ah oo ku filan, yaraynta cusbo iyo qaadashada dawo uu dhakhtar qoray.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Samee baaritaanka dhiigga, kaadida iyo kelyaha; raadi daryeel degdeg ah haddii barar ama isbeddel kaadi ah yimaado.",
+      },
+      "Sidaamu": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Egoo nna Horo\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Sai Danna nna Korkaata\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatanna Qarra\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Agaroosha\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Geeshshaanne Birshsha\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatatanne Metota\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Naagiyoogaa\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "ጉራጊኛ": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. መግቢያና ትርጉም\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Hadiyya": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Xaafammi nna Hooro\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Higgi nna Korkaata\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatta nna Qarra\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Agariishsha\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Gaammotho": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Dohuwaanne Birshsha\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatatanne Metota\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Naagiyoogaa\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Kambaatissata": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Xaafammi nna Hooro\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Higgi nna Korkaata\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatta nna Qarra\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Agariishsha\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Gede'uffa": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Seensa nna Maalummaa\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Karaa Daddarbaa nna Sababoota\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Mallattoolee nna Rakkoolee\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Ittisa\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "ስልጥኛ": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. መግቢያና ትርጉም\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Kafi Noono": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Macciishsha nna Birshsha\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaataa nna Metota\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Naagiishsha\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Dha-Anywaa": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Kwinyo kede Tiye\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Yo Ma Cwalo kede Kelo\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Nyutho kede Peco\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Gwoko\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Ka Omak Ngo Ma Timo?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "Thok Naath": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. Cok Teke kede Tië̈t\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Nyuthni kede Jië̃̃n\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. Gwɔ̃̃k\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "በርታኛ": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. መግቢያና ትርጉም\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. መግቢያና ትርጉም\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+      "ሀረሪኛ": {
+        "name": "Kidneys (Healthy vs Diseased)",
+        "guide": "1. መግቢያና ትርጉም\n• ኩላሊት ከደም ውስጥ ቆሻሻዎችንና ትርፍ ፈሳሽን በሽንት መልክ ያስወግዳል። የሰውነትን ውሃ፣ ማዕድናትና የደም ግፊት ሚዛን ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የደም ግፊት እና የስኳር በሽታ በጊዜ ካልተቆጣጠሩ በኩላሊት ላይ ጉዳት ያደርሳሉ። ተደጋጋሚ የሽንት/የኩላሊት ኢንፌክሽን፣ ጠጠር እና ያልታዘዙ መድኃኒቶች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• በዓይን ዙሪያ፣ በእግር ወይም በቁርጭምጭሚት እብጠት፣ የሽንት መጠን ወይም ቀለም መቀየር፣ የድካም ስሜት እና የትንፋሽ ማጠር ሊታዩ ይችላሉ። ከባድ ጉዳት የቆሻሻ መከማቸት ያስከትላል።\n\n4. መከላከያ\n• የደም ግፊትንና የስኳር መጠንን መቆጣጠር፣ በቂ ንጹሕ ውሃ መጠጣት፣ ጨው መቀነስ እና መድኃኒቶችን በሐኪም ትዕዛዝ ብቻ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የደም፣ የሽንትና የኩላሊት ምርመራ ማድረግ፤ የታዘዙ መድኃኒቶችንና የአመጋገብ ምክሮችን በትክክል መከተል። እብጠት ወይም የሽንት ለውጥ ሲታይ ቶሎ ሐኪም ማማከር።",
+      },
+    },
   },
   {
     "category": "በሲጋራ ምክንያት የሚመጡ በሽታዎች",
@@ -186,38 +500,184 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/Smoking-Related Diseases.png",
     "photoCaption": "የሲጋራ ማጨስ በሰውነት ላይ የሚያስከትለው ጉዳት (Smoking-Related Diseases)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• ሲጋራ ማጨስ ኒኮቲን፣ ታር (Tar) እና በርካታ መርዛማ ጋዞችን ወደ መተንፈሻ አካላትና ወደ ደም ዝውውር ያስገባል።\n"
-        "• ኒኮቲን ከፍተኛ ሱስ የሚያስይዝ ሲሆን ሌሎች ጎጂ ኬሚካሎች የአካል ክፍሎችን ቀስ በቀስ ያበላሻሉ።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• ጭስ የሳንባ ሕብረ ሕዋሳትን ያቃጥላል፣ የደም ሥሮችን ያጠባል እና በሰውነት ውስጥ የኦክስጅን አቅርቦትን ይቀንሳል።\n"
-        "• ረጅም ጊዜ ማጨስ የሕዋሳት ጉዳትና የካንሰር እድልን ይጨምራል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ሥር የሰደደ ሳል፣ የትንፋሽ ማጠር፣ የደረት ህመም፣ COPD/ብሮንካይተስ፣ የሳንባና የጉሮሮ ካንሰር፣ የልብ ድካም፣ ስትሮክ እና በእርግዝና ወቅት የፅንስ ጉዳት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• ሲጋራን ላለመጀመር ወይም ሙሉ በሙሉ ለማቆም መወሰን፣ ጭስ የሚጨስባቸውን ቦታዎች ማስወገድ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• ሲጋራን ሙሉ በሙሉ ማቆም (በማንኛውም እድሜ ማቆም የጤና ጉዳትን ይቀንሳል)፣ የሳንባና የልብ ምርመራ ማድረግ እና የማያቋርጥ ሳል ወይም የትንፋሽ ችግር ካለ ሐኪም ማማከር።",
+    "guide": "1. መግቢያና ምንነት\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የሲጋራ ጉዳቶች (Smoking-Related Diseases)",
+        "guide": "1. መግቢያና ምንነት\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "English": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Introduction & Overview — Smoking-Related Diseases\n• Smoking delivers nicotine and thousands of toxic, cancer-causing chemicals into the body, harming the lungs, heart, and blood vessels.\n\n2. Transmission & Causes\n• Direct cigarette or tobacco use is the main cause. Breathing second-hand smoke also harms children, pregnant women, and people with heart or lung conditions.\n\n3. Symptoms & Complications\n• Chronic cough, shortness of breath, reduced stamina, chest discomfort, and oral issues may occur. Long-term smoking raises risks of lung disease, heart attack, stroke, and cancer.\n\n4. Prevention\n• Never start smoking or tobacco use, keep homes and workplaces smoke-free, and promote smoke-free habits.\n\n5. What to Do After Exposure / Diagnosis\n• Quit smoking completely—stopping at any age benefits health—and get lung, blood pressure, and heart checkups.",
+      },
+      "ትግርኛ": {
+        "name": "ጉድኣት ሽጋራ",
+        "guide": "1. መእተዊን ትርጉምን — ጉድኣት ሽጋራ\n• ሽጋራ ምትካኽ ኒኮቲንን ካልኦት ኣሽሓት መርዛማን ካንሰር ዘምጽኡን ኬሚካላትን ናብ ሰብነት የእቱ፡ ንሳንባን ልብን ድማ ይጎድእ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ቀጥታ ሽጋራ ምትካኽን ካብ ካልኦት ዝወጽእ ትኪ ሽጋራ ምስትንፋስን ቀንዲ ምኽንያት እዩ።\n\n3. ምልክታትን ሳዕቤናትን\n• ዘይቋርጽ ስዓል፡ ሕጽረት ትንፋስ፡ ምድካምን ቃንዛ ሕቑፍን ይርአ፡ ንነዊሕ እዋን ምትካኽ ሕማም ልቢ፡ ስትሮክን ካንሰርን የስዕብ።\n\n4. ምክልኻል\n• ሽጋራ ዘይምትካኽን ገዛን ቦታ ስራሕን ካብ ትኪ ናጻ ምግባርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ሽጋራ ምሉእ ብምሉእ ምቚራጽ፡ መርመራ ሳንባ፡ ጸቕጢ ደምን ልብን ምግባር።",
+      },
+      "Afaan Oromoo": {
+        "name": "Miidhaa Sigaaraa",
+        "guide": "1. Seensa fi Maalummaa — Miidhaa Sigaaraa\n• Sigaaraa xuuxuun nikootiinii fi keemikaalota kumaatamaan lakkaa'aman qaama keessa galchuun sombaa, onnee fi ujummoo dhiigaa miidha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Sigaaraa kallattiin xuuxuu fi aara sigaaraa namoonni biroo xuuxan hargansuu (second-hand smoke) sababa guddaa dha.\n\n3. Mallattoolee fi Rakkoolee\n• Qufaa walirraa hin cinne, hargansuu ciccituu, dadhabbii fi dhukkubbii qomaa mul'ata; yeroo dheeraaf xuuxuun dhukkuba onnee, istirookii fi kaansarii fida.\n\n4. Ittisa\n• Sigaaraa xuuxuu dhiisuu fi manaafi bakka hojii aara irraa bilisa gochuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Sigaaraa guutummaatti dhiisuu; qorannoo sombaa, dhiibbaa dhiigaa fi onnee gochuu.",
+      },
+      "Afar": {
+        "name": "Sigaarah Bayiso",
+        "category": "Sigaarah Sababih Geytima Biyak",
+        "guide": "1. Ayroorih Xaylo\n• Sigaara uqbi nikootiini luk kaxxa sumaq kee kaansari yaysa keemikaalitte laqoh addat culsa, rooli, sadi kee xoxxoh gexot bayissa.\n\n2. Geytimta Kee Sababoota\n• Sigaara annah tumaaba uqbi kaxxa sababa kinni. Gersi mari uqba qiddi nefis (second-hand smoke) uwwayti kee gersi leemah kaxxa bayiso yakkal.\n\n3. Malaalah Kee Umaane\n• Maqarroh akko, nefis xiqso, laqoh xiqso, sanduqih xiqso kee af/ilka biyak yable. Wakti gexot uqbi roolih biyak, sadi gersi, istirook kee kaansari yakkal.\n\n4. Waariso\n• Sigaara annah tumaaba hin uqbin kee buqre kee taamah araca qiddik saytunnoys. Sigaarah bayiso barsiis kee meqe leemah dafeysi.\n\n5. Kulli Geytimte Way Maay Abna?\n• Sigaara gersi gexot uqbi — umri gersi gexot uqbi laqoh meqe le. Rooli, xoxxoh dhiibba kee sadi madaali gey.",
+        "photoCaption": "Sigaarah Bayiso Kee Waariso",
+      },
+      "Somali": {
+        "name": "Dhibaatooyinka Sigaarka",
+        "guide": "1. Hordhac iyo Macnaha — Dhibaatooyinka Sigaarka\n• Sigaarka oo la cabbo wuxuu jirka geliyaa nikootiin iyo kumanaan kiimikooyin sun ah oo keena kansar, wuxuuna waxyeelleeyaa sambabka iyo wadnaha.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cabitaanka tooska ah ee sigaarka ama tubaakada iyo neefsashada qiiqa sigaarka dadka kale cabbaan ayaa sabab u ah.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Qufac joogto ah, neefsasho gaaban, daal iyo xanuun laabta ah ayaa dhaca; cabitaanka muddada dheer wuxuu keenaa cudur sambab, wadne-xanuun, istaroog iyo kansar.\n\n4. Ka-hortagga\n• Ha bilaabin cabitaanka sigaarka, ka dhig guriga iyo goobta shaqada meelo qiiqoodu ka fog yahay oo dhiirrigeli caadooyin caafimaad leh.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Jooji sigaarka gabi ahaanba—joojintiisu xilli kasta waxay faa'iido u leedahay caafimaadka—oo samee baaritaan sambab, dhiig-kar iyo wadne.",
+      },
+      "Sidaamu": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Egoo nna Horo\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Sai Danna nna Korkaata\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaatanna Qarra\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Agaroosha\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Geeshshaanne Birshsha\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaatatanne Metota\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Naagiyoogaa\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Hadiyya": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Xaafammi nna Hooro\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Higgi nna Korkaata\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaatta nna Qarra\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Agariishsha\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Gaammotho": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Dohuwaanne Birshsha\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaatatanne Metota\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Naagiyoogaa\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Kambaatissata": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Xaafammi nna Hooro\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Higgi nna Korkaata\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaatta nna Qarra\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Agariishsha\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Gede'uffa": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Seensa nna Maalummaa\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Karaa Daddarbaa nna Sababoota\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Mallattoolee nna Rakkoolee\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Ittisa\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "ስልጥኛ": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Kafi Noono": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Macciishsha nna Birshsha\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Malaataa nna Metota\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Naagiishsha\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Kwinyo kede Tiye\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Yo Ma Cwalo kede Kelo\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Nyutho kede Peco\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Gwoko\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Ka Omak Ngo Ma Timo?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "Thok Naath": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. Cok Teke kede Tië̈t\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. Nyuthni kede Jië̃̃n\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. Gwɔ̃̃k\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "በርታኛ": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Smoking-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+      },
+    },
   },
   {
     "category": "በመጠጥ (አልኮል) ምክንያት የሚመጡ በሽታዎች",
     "name": "የአልኮል / የመጠጥ ጉዳቶች (Alcohol-Related Diseases)",
     "mode": "single",
     "photo": "assets/Alcohol-Related Diseases.png",
-    "photoCaption": "የአልኮል (መጠጥ) አጠቃቀም በሰውነት ላይ የሚያስከትለው ተጽዕኖ (Alcohol-Related Diseases)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• አልኮል (መጠጥ) በብዛት ወይም በተደጋጋሚ ሲወሰድ በዋናነት በጉበት ይስተናገዳል፤ ነገር ግን ጉበትን፣ ጨጓራን፣ ፓንክሪያስን፣ ልብን፣ ነርቭን እና አእምሮን ሊጎዳ ይችላል።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• ከፍተኛ የአልኮል መጠን የጉበት ስብ መከማቸትን፣ የጉበት እብጠትን እና የጠባሳ/ሰርሆሲስ ሁኔታን ያስከትላል።\n"
-        "• የጨጓራ ሽፋንን ያቆጣል፣ የፓንክሪያስ እብጠት ይፈጥራል እንዲሁም የነርቭ ስርዓትን ያዳክማል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• የላይኛው የሆድ ህመም፣ ማቅለሽለሽ፣ የዓይን ወይም የቆዳ ቢጫ መሆን፣ የሆድ/እግር እብጠት፣ የደም ግፊት መጨመር፣ የእጅ/እግር መደንዘዝ ወይም መንቀጥቀጥ እና የማስታወስ ችግር ሊከሰቱ ይችላሉ።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• መጠጥን መቆጣጠር ወይም ሙሉ በሙሉ ማቆም፣ ባዶ ሆድ ላይ አለመጠጣት እና በቂ ውሃና ምግብ መጠቀም።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• አልኮልን ማቆም ወይም መቀነስ፣ የጉበትና የጨጓራ ምርመራ ማድረግ እና ቢጫነት፣ ከባድ የሆድ ህመም ወይም የነርቭ ምልክቶች ሲታዩ ህክምና ማግኘት።",
+    "photoCaption":
+        "የአልኮል (መጠጥ) አጠቃቀም በሰውነት ላይ የሚያስከትለው ተጽዕኖ (Alcohol-Related Diseases)",
+    "guide": "1. መግቢያና ምንነት\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የአልኮል / የመጠጥ ጉዳቶች (Alcohol-Related Diseases)",
+        "guide": "1. መግቢያና ምንነት\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "English": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Introduction & Overview — Alcohol-Related Diseases\n• Frequent or heavy alcohol use can harm the liver, brain, stomach, heart, and mental well-being.\n\n2. Transmission & Causes\n• Drinking large amounts at once or repeatedly, drinking on an empty stomach, and alcohol dependence are key causes.\n\n3. Symptoms & Complications\n• Liver discomfort or yellowing, stomach pain/nausea/vomiting, raised blood pressure, poor sleep, and memory or mood issues may occur.\n\n4. Prevention\n• Avoid or strictly limit alcohol, never drink before driving or hazardous tasks, and use healthy stress coping habits.\n\n5. What to Do After Exposure / Diagnosis\n• Stop alcohol use—seeking medical support if withdrawal occurs—and get liver, stomach, and blood pressure checks.",
+      },
+      "ትግርኛ": {
+        "name": "ጉድኣት ኣልኮል",
+        "guide": "1. መእተዊን ትርጉምን — ጉድኣት ኣልኮል\n• ኣልኮል ብዝሒ ወይ ቀጻሊ ምስታይ ንጉበት፡ ሓንጎል፡ ጨጉሪ፡ ልብን ኣእምሮኣዊ ጥዕናን ይጎድእ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብዝሒ ኣልኮል ብሓንሳብ ወይ ብተደጋጋሚ ምስታይ፡ ብጥምየት ምስታይን ጥገኝነት ኣልኮልን ቀንዲ ምኽንያታት እዮም።\n\n3. ምልክታትን ሳዕቤናትን\n• ቃንዛ ጉበት ወይ ቢጫነት፡ ቃንዛ ጨጉሪ/ምትፋእ፡ ምውሳኽ ጸቕጢ ደም፡ ምዝባዕ ድቃስን ጸገም ምዝካርን ይርአ።\n\n4. ምክልኻል\n• ኣልኮል ምቚራጽ ወይ ምውሳን፡ ቅድሚ ምዝዋር መኪና ዘይምስታይን ጭንቀት ብጥዑይ መንገድ ምቍጽጻርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ኣልኮል ምቚራጽ፡ መርመራ ጉበት፡ ጨጉርን ጸቕጢ ደምን ምግባርን ሓኪም ምምኽርን።",
+      },
+      "Afaan Oromoo": {
+        "name": "Miidhaa Alkoolii",
+        "guide": "1. Seensa fi Maalummaa — Miidhaa Alkoolii\n• Alkoolii baay'isuu ykn yeroo hundaa dhuguun tiruu, sammuu, garaacha, onnee fi fayyaa sammuu miidha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Alkoolii hedduu yeroo tokkotti ykn deddeebi'anii dhuguu, garaa duwwaatti dhuguu fi itti araaramuu sababoota ijoo dha.\n\n3. Mallattoolee fi Rakkoolee\n• Dhukkubbii tiruu ykn keelloo ta'uu, dhukkubbii garaachaa/ol-deebisuu, dhiibbaan dhiigaa dabaluu, hirribni dhabamuu fi rakkoo yaadannoo mul'ata.\n\n4. Ittisa\n• Alkoolii dhiisuu ykn baay'ee daangessuu, osoo hin oofiiniin dura dhuguu dhiisuu fi dhiphina karaa fayyaa qabeessaan furuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Alkoolii dhiisuu; qorannoo tiruu, garaachaa fi dhiibbaa dhiigaa gochuu fi ogeessa fayyaa mariisuu.",
+      },
+      "Afar": {
+        "name": "Alkoolih Bayiso",
+        "category": "Alkoolih Sababih Geytima Biyak",
+        "guide": "1. Ayroorih Xaylo\n• Alkooli waqdi le annah uqbi luk uqbi tiruu, sammu, qunxo, sadi kee sammuh laqoh bayissa.\n\n2. Geytimta Kee Sababoota\n• Kaxxa alkooli adda annah gersi gexot uqbi, xiqso leemah uqbi kee alkoolih gersi kaxxa sababa kinni.\n\n3. Malaalah Kee Umaane\n• Tiruu xiqso annah maqarroh biddo, qunxo xiqso/qara, xoxxoh dhiibba uqbi, sadi biddo kee xexxa biyak yable.\n\n4. Waariso\n• Alkooli uqbi gersi uqbi xiqsoys; gexot gersi annah kaxxa taama gersi way hin uqbin. Xiqso meqe leemah gey.\n\n5. Kulli Geytimte Way Maay Abna?\n• Alkooli uqbi gersi kaxxa gersi way daktari gersi luk uqbi. Tiruu, qunxo kee xoxxoh dhiibba madaali gey.",
+        "photoCaption": "Alkoolih Bayiso Kee Waariso",
+      },
+      "Somali": {
+        "name": "Dhibaatooyinka Alkoolka",
+        "guide": "1. Hordhac iyo Macnaha — Dhibaatooyinka Alkoolka\n• Cabitaanka khamriga oo joogto ah ama badan wuxuu waxyeelleeyaa beerka, maskaxda, caloosha, wadnaha iyo caafimaadka maskaxda.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cabitaanka khamri badan hal mar ama si joogto ah, cabitaanka calool madhan iyo la qabsiga khamriga ayaa sababaha ugu waaweyn ah.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Xanuunka beerka ama cagaarshow, xanuun caloosha/lalabo/matag, cadaadiska dhiigga oo kaca, hurdo la'aan iyo dhibaato xasuus ayaa dhici kara.\n\n4. Ka-hortagga\n• Ka fogow ama aad u xaddid khamriga, ha cabin ka hor intaadan baabuur wadin ama shaqo halis ah qaban oo isticmaal habab caafimaad leh oo lagu wajaho walaaca.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Jooji khamriga—raadso caawimaad caafimaad haddii calaamado ka-joojin ah yimaadaan—oo samee baaritaanka beerka, caloosha iyo cadaadiska dhiigga.",
+      },
+      "Sidaamu": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Egoo nna Horo\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Sai Danna nna Korkaata\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaatanna Qarra\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Agaroosha\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Geeshshaanne Birshsha\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaatatanne Metota\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Naagiyoogaa\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Hadiyya": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Xaafammi nna Hooro\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Higgi nna Korkaata\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaatta nna Qarra\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Agariishsha\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Gaammotho": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Dohuwaanne Birshsha\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaatatanne Metota\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Naagiyoogaa\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Kambaatissata": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Xaafammi nna Hooro\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Higgi nna Korkaata\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaatta nna Qarra\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Agariishsha\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Gede'uffa": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Seensa nna Maalummaa\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Karaa Daddarbaa nna Sababoota\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Mallattoolee nna Rakkoolee\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Ittisa\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "ስልጥኛ": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Kafi Noono": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Macciishsha nna Birshsha\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Malaataa nna Metota\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Naagiishsha\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Kwinyo kede Tiye\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Yo Ma Cwalo kede Kelo\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Nyutho kede Peco\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Gwoko\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Ka Omak Ngo Ma Timo?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "Thok Naath": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. Cok Teke kede Tië̈t\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. Nyuthni kede Jië̃̃n\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. Gwɔ̃̃k\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "በርታኛ": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Alcohol-Related Diseases",
+        "guide": "1. መግቢያና ትርጉም\n• የአልኮል መጠጥን አዘውትሮ ወይም ከመጠን በላይ መጠቀም በጉበት፣ በአንጎል፣ በጨጓራ፣ በልብና በአእምሮ ጤንነት ላይ ጉዳት ያደርሳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ መጠን ያለው አልኮል በአንድ ጊዜ ወይም በተደጋጋሚ መጠጣት፣ በባዶ ሆድ መጠጣት እና የአልኮል ጥገኝነት ዋና ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• የጉበት ህመም ወይም ቢጫነት፣ የጨጓራ ማቃጠል/ህመም/ማስታወክ፣ የደም ግፊት መጨመር፣ የእንቅልፍ መዛባት እና የማስታወስ ችግር ይታያሉ።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም መጠንን በጥብቅ መገደብ፤ ከማሽከርከር ወይም አደገኛ ስራ ከመስራት በፊት አለመጠጣት። ጭንቀትን በጤናማ መንገድ መቋቋም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ማቆም ወይም በከባድ ጥገኝነት ጊዜ በሕክምና ባለሙያ እገዛ ማቆም። የጉበት፣ የጨጓራና የደም ግፊት ምርመራ ማድረግ።",
+      },
+    },
   },
   {
     "category": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች",
@@ -225,21 +685,91 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/STI.png",
     "photoCaption": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች ጉዳቶችና ጥንቃቄ (STIs)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በባክቴሪያ፣ በቫይረስ ወይም በሌሎች ተህዋሲያን አማካኝነት በግብረ ሥጋ ግንኙነት ወቅት የሚተላለፉ ኢንፌክሽኖች ናቸው።\n"
-        "• ጨብጥ (Gonorrhea)፣ ቂጥኝ (Syphilis)፣ ክላሚዲያ (Chlamydia)፣ ትሪኮሞናስ፣ የብልት ሄርፒስ፣ ሄፓታይተስ B እና C እንዲሁም HIV ይገኙበታል።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት (vaginal, anal, or oral sex) ወይም በተበከሉ ፈሳሾች/ቁስሎች ንክኪ ይተላለፋሉ።\n"
-        "• አንዳንድ ኢንፌክሽኖች ምልክት ሳያሳዩ ሊቆዩ ይችላሉ፤ ይህም ሳይታወቅ ወደ ሌሎች እንዲተላለፉና ጉዳት እንዲያስከትሉ ያደርጋል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ በብልት ወይም በአካባቢው ቁስል፣ እብጠት፣ ሽፍታ ወይም ማሳከክ እና የታችኛው የሆድ/ዳሌ ህመም ሊከሰቱ ይችላሉ።\n"
-        "• ህክምና ሳይደረግባቸው ከቆዩ የዳሌ/የመራቢያ አካላት ኢንፌክሽን (PID)፣ የመሃንነት ስጋት፣ የእርግዝና ችግሮች ወይም ሥር የሰደደ የጤና ጉዳት ሊያስከትሉ ይችላሉ።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• ጥንቃቄ የተሞላበት የግብረ ሥጋ ግንኙነት መጠቀም፣ ታማኝነትን መጠበቅ እና ስጋት ሲኖር ወይም አስፈላጊ ሆኖ ሲገኝ የጤና ምርመራ ማድረግ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• ሳይዘገዩ ወደ ጤና ተቋም ሄዶ በላቦራቶሪ/በሐኪም መመርመር እና የታዘዘውን ሕክምና ሙሉ በሙሉ ማጠናቀቅ።\n"
-        "• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፣ ሕክምና እስኪጠናቀቅ የግብረ ሥጋ ግንኙነትን መቆጠብ ወይም መጠንቀቅ እና አስፈላጊ ሆኖ ሲገኝ የቅርብ ግንኙነት ያለውን ሰው (partner) ማማከር/ማሳከም።",
+    "guide": "1. መግቢያና ምንነት\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+    "translations": {
+      "አማርኛ": {
+        "name": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs)",
+        "guide": "1. መግቢያና ምንነት\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "English": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Introduction & Overview — Sexually Transmitted Infections (STIs)\n• Sexually transmitted infections (STIs) are infections passed mainly through unprotected sexual contact from one person to another.\n\n2. Transmission & Causes\n• Unprotected sex (without condoms), multiple partners, and lack of testing are key causes; some can also spread via blood or from mother to baby.\n\n3. Symptoms & Complications\n• Unusual genital discharge, burning/painful urination, sores/bumps/rashes/itching, or lower abdominal pain may occur, often without early symptoms.\n\n4. Prevention\n• Use condoms consistently and correctly, stay faithful to one partner, and get regular testing and relevant vaccines.\n\n5. What to Do After Exposure / Diagnosis\n• Avoid self-medication; get proper clinic testing and treatment, abstain until cured/treated as advised, and have your partner(s) evaluated too.",
+      },
+      "ትግርኛ": {
+        "name": "ብርኽሰት ጾታዊ ርክብ ዝመሓላለፉ ሕማማት",
+        "guide": "1. መእተዊን ትርጉምን — ብርኽሰት ጾታዊ ርክብ ዝመሓላለፉ ሕማማት\n• ብጾታዊ ርክብ ዝመሓላለፉ ሕማማት (STIs) ብቐንዲ ብዘይ ጥንቃቐ ዝግበር ጾታዊ ርክብ ካብ ሰብ ናብ ሰብ ዝመሓላለፉ ረኽስታት እዮም።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብዘይ ኮንዶም ዝግበር ርክብ፡ ብዙሓት መሻርኽቲ ምህላውን ምርመራ ዘይምግባርን ቀንዲ ምኽንያታት እዮም።\n\n3. ምልክታትን ሳዕቤናትን\n• ዘይልሙድ ፈሳሲ፡ ምንዳድ ወይ ቃንዛ ሽንቲ፡ ቁስሊ/ሕክክ ወይ ቃንዛ ታሕታይ ከብዲ ክርአ ይኽእል፤ ሓድሓደ ግዜ ምልክት ከይሃበ ይጸንሕ።\n\n4. ምክልኻል\n• ኮንዶም ብግቡእን ቀጻልን ምጥቃም፡ ኣብ ሓደ እሙን መሻርኽቲ ምውሳንን ምርመራ ምግባርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ብርእስኻ መድሃኒት ዘይምውሳድ፡ ናብ ትካል ጥዕና ኸይድካ ምርመራን ሕክምናን ምርካብን መሻርኽቲ ምሕካምን።",
+      },
+      "Afaan Oromoo": {
+        "name": "Dhukkuboota Walqunnamtii Saalaatiin Daddarban",
+        "guide": "1. Seensa fi Maalummaa — Dhukkuboota Walqunnamtii Saalaatiin Daddarban\n• Dhukkuboonni walqunnamtii saalaatiin daddarban (STIs) irra caalaa walqunnamtii saalaa of eeggannoo hin qabneen nama irraa namatti darbu.\n\n2. Karaa Daddarbaa fi Sababoota\n• Walqunnamtii saalaa koondomii malee gochuu, hiriyaa hedduu qabaachuu fi qorannoo dhabuu sababoota ijoo dha.\n\n3. Mallattoolee fi Rakkoolee\n• Dhangala'aan qaama saalaa addaa addaa, yeroo fincaanii gubachuu ykn dhukkubbuu, madaa/fincila/dhukkubbii garaa jalaa mul'achuu danda'a.\n\n4. Ittisa\n• Koondomii sirriitti yeroo hunda fayyadamuu, hiriyaa tokkoof amanamuu fi qorannoo gochuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Qoricha ofii keenyaaf osoo hin qoratamin fudhachuu dhiisuu; gara dhaabbata fayyaa deemuun yaalamuu fi hiriyaa ofiis yaalchisuu.",
+      },
+      "Afar": {
+        "name": "Gersi Gexot Geytima Biyak",
+        "category": "Gersi Gexot Geytima Biyak",
+        "guide": "1. Ayroorih Xaylo\n• Gersi gexot geytima biyak (STIs) kaxxa leemah gersi gexot gersi leemah geytima cawwi kinni.\n\n2. Geytimta Kee Sababoota\n• Koondomi hinne way gersi gexot, gersi leemah gey kee madaali xiqso kaxxa sababa kinni. Xoxxoh annah uwwayti fanah gersi gexot yakkal.\n\n3. Malaalah Kee Umaane\n• Gersi biltat, fincaan gersi annah xiqso, mada/qara/xiqso annah gersi xiqso yable; gersi gexot yable way gersi gexot yakkal.\n\n4. Waariso\n• Koondomi meqe kee waqdi le xoros, gersi leemah gey kee madaali kee meqe taqbi xoros.\n\n5. Kulli Geytimte Way Maay Abna?\n• Gersi daktari hinne way dawa hin uqbin; cawwih buxa gex madaali kee dawa gey kee gersi leemah gey daktari gey.",
+        "photoCaption": "Gersi Gexot Geytima Biyak Kee Waariso",
+      },
+      "Somali": {
+        "name": "Cudurrada Galmada Laga Qaado",
+        "guide": "1. Hordhac iyo Macnaha — Cudurrada Galmada Laga Qaado\n• Cudurrada galmada laga qaado (STIs) waxaa inta badan la isugu gudbiyaa galmo aan lahayn taxaddar ku filan.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Galmo aan cinjir lahayn, lamaane badan iyo baaritaan la'aan ayaa sababaha ugu waaweyn ah; dhiigga ama hooyada ilmahana way u gudbi karaan.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Dheecaan aan caadi ahayn, gubasho ama xanuun marka la kaadinayo, nabar/cuncun ama xanuun caloosha hoose ah ayaa iman kara.\n\n4. Ka-hortagga\n• Isticmaal cinjir si joogto ah oo sax ah, ku ekaan lammaane aamin ah oo samee baaritaan caafimaad.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Ha qaadan dawo aan baaritaan lagu samayn; u tag xarun caafimaad si laguugu baaro oo laguu daweeyo, lammaanahaagana ha la daweeyo.",
+      },
+      "Sidaamu": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Egoo nna Horo\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Sai Danna nna Korkaata\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaatanna Qarra\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Agaroosha\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Geeshshaanne Birshsha\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaatatanne Metota\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Naagiyoogaa\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "ጉራጊኛ": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. መግቢያና ትርጉም\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Hadiyya": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Xaafammi nna Hooro\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Higgi nna Korkaata\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaatta nna Qarra\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Agariishsha\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Gaammotho": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Dohuwaanne Birshsha\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaatatanne Metota\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Naagiyoogaa\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Kambaatissata": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Xaafammi nna Hooro\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Higgi nna Korkaata\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaatta nna Qarra\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Agariishsha\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Gede'uffa": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Seensa nna Maalummaa\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Karaa Daddarbaa nna Sababoota\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Mallattoolee nna Rakkoolee\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Ittisa\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "ስልጥኛ": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. መግቢያና ትርጉም\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Kafi Noono": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Macciishsha nna Birshsha\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Malaataa nna Metota\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Naagiishsha\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Dha-Anywaa": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Kwinyo kede Tiye\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Yo Ma Cwalo kede Kelo\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Nyutho kede Peco\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Gwoko\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Ka Omak Ngo Ma Timo?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "Thok Naath": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. Cok Teke kede Tië̈t\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. Nyuthni kede Jië̃̃n\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. Gwɔ̃̃k\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "በርታኛ": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. መግቢያና ትርጉም\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. መግቢያና ትርጉም\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+      "ሀረሪኛ": {
+        "name": "Sexually Transmitted Infections (STIs)",
+        "guide": "1. መግቢያና ትርጉም\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+      },
+    },
   },
   {
     "category": "ተላላፊ ኢንፌክሽን እና ትኩሳት",
@@ -247,19 +777,91 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/fever & Infection.png",
     "photoCaption": "ትኩሳት እና ኢንፌክሽን ምልክቶችና ጥንቃቄ (Fever & Infection)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• ትኩሳት (Fever) የሰውነት ሙቀት ከመደበኛው በላይ ከፍ የሚልበት ሁኔታ ሲሆን ሰውነት ከኢንፌክሽን ጋር እየታገለ መሆኑን የሚያሳይ ምልክት ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• በባክቴሪያ፣ በቫይረስ ወይም በጥפጥ/ተህዋሲያን ኢንፌክሽን (የመተንፈሻ ኢንፌክሽን፣ ተቅማጥ/የሆድ ኢንፌክሽን፣ ወባ ወይም ሌሎች ኢንፌክሽኖች) ምክንያት ይከሰታል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ከፍተኛ የሰውነት ሙቀት፣ ብርድ ብርድ ማለት፣ ማላብ፣ ራስ ምታት፣ የሰውነት/የመገጣጠሚያ ህመም እና ድካም ሊታዩ ይችላሉ።\n"
-        "• ህክምና ሳይደረግበት ከቆየ ወይም መንስኤው ከባድ ከሆነ የሰውነት ፈሳሽ ማነስ፣ ከባድ ኢንፌክሽን ወይም የንቃተ ህሊና መቀነስ ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የግልና የአካባቢ ንጽህና መጠበቅ፣ ንጹሕ ውሃና ምግብ መጠቀም እና ተላላፊ በሽታዎችን መከላከል።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• በቂ ውሃና ፈሳሽ መጠጣት፣ ማረፍ እና የሙቀት መጠንን መከታተል።\n"
-        "• ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ፣ የትንፋሽ ማጠር ወይም የቆዳ ሽፍታ ካለ ወዲያውኑ ወደ ጤና ተቋም መሄድ።",
+    "guide": "1. መግቢያና ምንነት\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "ትኩሳት እና ኢንፌክሽን (Fever & Infection)",
+        "guide": "1. መግቢያና ምንነት\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "English": {
+        "name": "Fever & Infection",
+        "guide": "1. Introduction & Overview — Fever & Infection\n• Fever is a rise in body temperature above normal, commonly indicating that the body is fighting a viral, bacterial, or other infection.\n\n2. Transmission & Causes\n• Respiratory infections, malaria, food/waterborne gastrointestinal infections, urinary infections, and wound infections are common causes.\n\n3. Symptoms & Complications\n• Higher temperature, chills or shivering, headache, body aches, fatigue, and sweating occur; untreated severe infection can cause dehydration or serious illness.\n\n4. Prevention\n• Wash hands with soap and water, drink clean water, cook food thoroughly, use malaria protection where needed, and stay vaccinated.\n\n5. What to Do After Exposure / Diagnosis\n• Stay hydrated and rest; seek urgent hospital care for very high or persistent fever, severe headache, stiff neck, vomiting, or breathing trouble.",
+      },
+      "ትግርኛ": {
+        "name": "ረስንን ረኽስን",
+        "guide": "1. መእተዊን ትርጉምን — ረስንን ረኽስን\n• ረስኒ ሙቐት ሰብነት ካብ ልሙድ ክብር ምብዛሕ ኮይኑ፡ መብዛሕትኡ ግዜ ሰብነት ምስ ረኽሲ ይቃለስ ከምዘሎ የርኢ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ረኽሲ ምስትንፋስ፡ ዓሶ፡ ብዝተበከለ ማይ ወይ መግቢ ዝመጽእ ረኽሲ ከብዲ፡ ረኽሲ ሽንትን ቍስልን ምኽንያት ክኾኑ ይኽእሉ።\n\n3. ምልክታትን ሳዕቤናትን\n• ምውሳኽ ሙቐት፡ ምንቅጥቃጥ/ቁሪ ምስማዕ፡ ሕማም ርእሲ፡ ሕማም ሰብነት፡ ድኻምን ረሃጽን ይርአ።\n\n4. ምክልኻል\n• ኢድ ብሳሙናን ማይን ምሕጻብ፡ ጽሩይ ማይ ምስታይ፡ ምግቢ ብግቡእ ምብሳል፡ መከላኸሊ ዓሶ ምጥቃምን ክታበት ምውሳድን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• እኹል ፈሳስ ምስታይን ምዕራፍን፤ ልዑል ወይ ነዊሕ ዝጸንሐ ረስኒ፡ ጽኑዕ ሕማም ርእሲ ወይ ሕጽረት ትንፋስ እንተሃልዩ ቀልጢፍካ ናብ ሆስፒታል ምኻድ።",
+      },
+      "Afaan Oromoo": {
+        "name": "Ho'ina Qaamaa fi Infekshinii",
+        "guide": "1. Seensa fi Maalummaa — Ho'ina Qaamaa fi Infekshinii\n• Ho'inni qaamaa (Fever) ol ka'uu hoo'a qaamaa yoo ta'u, yeroo baay'ee qaamni infekshinii vaayirasii ykn baakteeriyaa wajjin wal'aansoo qabaachuu agarsiisa.\n\n2. Karaa Daddarbaa fi Sababoota\n• Infekshinii hargansuu, busaa, nyaataa fi bishaan faalame irraa dhufu, infekshinii fincaanii fi madaa sababoota ta'uu danda'u.\n\n3. Mallattoolee fi Rakkoolee\n• Hoo'a qaamaa dabaluu, hollachuu/qorra itti dhaga'amuu, bowwoo mataa, dhukkubbii qaamaa, dadhabbii fi dafqa mul'ata.\n\n4. Ittisa\n• Harka saamunaa fi bishaaniin dhiqachuu, bishaan qulqulluu dhuguu, nyaata sirriitti bilcheessuu, ittisa busaa fayyadamuu fi talaallii fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Dhangala'aa gahaa dhuguu fi boqochuu; ho'ina qaamaa baay'ee guddaa ykn yeroo dheeraa ture, bowwoo mataa cimaa ykn hargansuu ciccituu yoo mudate dafanii gara hospitaalaa deemu.",
+      },
+      "Afar": {
+        "name": "Ni'o Kee Cawwi",
+        "category": "Ni'o Kee Cawwi",
+        "guide": "1. Ayroorih Xaylo\n• Ni'o laqoh kulus gersi leemah yakkal way kinni, gersi gexot laqoh fayrus, bakteeriya annah gersi cawwi luk gersi gexot yeyye.\n\n2. Geytimta Kee Sababoota\n• Nefisih cawwi, guba, wasak le lee annah qunxo gersi gexot yakkal qunxo cawwi, fincaan kee mada cawwi sababa yakkal.\n\n3. Malaalah Kee Umaane\n• Kulus uqbi, gersi annah gersi, matah xiqso, laqoh xiqso, daggaawuh kee gersi yable. Dawa hinne way lee gersi annah kaxxa cawwi yakkal.\n\n4. Waariso\n• Gaba saabuun kee lee luk taqdi gey, saytun lee uqbi, qunxo meqe leemah gey, guba gersi xoros kee taqbi waqdi gey.\n\n5. Kulli Geytimte Way Maay Abna?\n• Meqe lee kee sissik uqbi kee sissik gey. Kaxxa annah gersi gexot ni'o, kaxxa matah xiqso, qunqa caddo, qara annah nefis xiqso yable way saqal hospitaal gex.",
+        "photoCaption": "Ni'o Kee Cawwi Waariso",
+      },
+      "Somali": {
+        "name": "Qandho iyo Caabuq",
+        "guide": "1. Hordhac iyo Macnaha — Qandho iyo Caabuq\n• Qandhoowgu waa kororka heerkulka jirka oo ka sarreeya inta caadiga ah, badanaana waxay muujisaa in jirku la tacaalayo caabuq.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Caabuqa neefsashada, duumada, caabuqa caloosha ee ka dhasha biyo ama cunto wasakhaysan, caabuqa kaadida iyo nabarada ayaa keeni kara.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Heerkulka oo kaca, gariir/dhaxan, madax-xanuun, xanuun jirka ah, daal iyo dhidid ayaa dhaca.\n\n4. Ka-hortagga\n• Gacmaha ku dhaq saabuun iyo biyo, cab biyo nadiif ah, si fiican u kari cuntada, isticmaal ka-hortagga duumada oo qaado tallaalka.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Cab dareere ku filan oo naso; raadi daryeel isbitaal oo degdeg ah haddii qandho aad u sarreysa ama joogto ah, madax-xanuun daran ama neefsasho la'aan timaado.",
+      },
+      "Sidaamu": {
+        "name": "Fever & Infection",
+        "guide": "1. Egoo nna Horo\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Sai Danna nna Korkaata\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatanna Qarra\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Agaroosha\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Fever & Infection",
+        "guide": "1. Geeshshaanne Birshsha\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatatanne Metota\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Fever & Infection",
+        "guide": "1. መግቢያና ትርጉም\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Hadiyya": {
+        "name": "Fever & Infection",
+        "guide": "1. Xaafammi nna Hooro\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Higgi nna Korkaata\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatta nna Qarra\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Agariishsha\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Gaammotho": {
+        "name": "Fever & Infection",
+        "guide": "1. Dohuwaanne Birshsha\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatatanne Metota\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Naagiyoogaa\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Kambaatissata": {
+        "name": "Fever & Infection",
+        "guide": "1. Xaafammi nna Hooro\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Higgi nna Korkaata\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaatta nna Qarra\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Agariishsha\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Gede'uffa": {
+        "name": "Fever & Infection",
+        "guide": "1. Seensa nna Maalummaa\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Karaa Daddarbaa nna Sababoota\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Mallattoolee nna Rakkoolee\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Ittisa\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "ስልጥኛ": {
+        "name": "Fever & Infection",
+        "guide": "1. መግቢያና ትርጉም\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Kafi Noono": {
+        "name": "Fever & Infection",
+        "guide": "1. Macciishsha nna Birshsha\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Malaataa nna Metota\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Naagiishsha\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Fever & Infection",
+        "guide": "1. Kwinyo kede Tiye\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Yo Ma Cwalo kede Kelo\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Nyutho kede Peco\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Gwoko\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Ka Omak Ngo Ma Timo?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "Thok Naath": {
+        "name": "Fever & Infection",
+        "guide": "1. Cok Teke kede Tië̈t\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. Nyuthni kede Jië̃̃n\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. Gwɔ̃̃k\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "በርታኛ": {
+        "name": "Fever & Infection",
+        "guide": "1. መግቢያና ትርጉም\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Fever & Infection",
+        "guide": "1. መግቢያና ትርጉም\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Fever & Infection",
+        "guide": "1. መግቢያና ትርጉም\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
+      },
+    },
   },
   {
     "category": "ሥር የሰደድ የደም ሥር በሽታ",
@@ -267,18 +869,91 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/Hypertension.png",
     "photoCaption": "ከፍተኛ የደም ግፊት እና መከላከያ (Hypertension)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• የደም ግፊት (Hypertension) ደም በደም ሥሮች ግድግዳ ላይ የሚያሳድረው ግፊት ለረጅም ጊዜ ከመደበኛው በላይ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• የጨው መብዛት፣ የአካላዊ እንቅስቃሴ ማነስ፣ የክብደት መጨመር፣ የጭንቀት፣ የአልኮል/ሲጋራ አጠቃቀም ወይም የዘር/እድሜ ተጽዕኖ ሊኖር ይችላል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ብዙውን ጊዜ ምልክት ሳያሳይ ይቆያል፤ አልፎ አልፎ ራስ ምታት፣ ማዞር፣ የዕይታ መደብዘዝ ወይም የደረት ምቾት ማጣት ሊታይ ይችላል።\n"
-        "• ቁጥጥር ካልተደረገ የልብ ድካም፣ ስትሮክ (የአንጎል ደም መፍሰስ/መዘጋት) እና የኩላሊት ጉዳት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• ጨው መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ ጤናማ ክብደት መጠበቅ፣ አዘውትሮ እንቅስቃሴ ማድረግ እና የደም ግፊትን በመደበኛነት መለካት።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)፣ የአኗኗር ዘይቤ ማስተካከል እና ከባድ ራስ ምታት ወይም የደረት ህመም ካለ አስቸኳይ እርዳታ ማግኘት።",
+    "guide": "1. መግቢያና ምንነት\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የደም ግፊት (Hypertension)",
+        "guide": "1. መግቢያና ምንነት\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "English": {
+        "name": "Hypertension",
+        "guide": "1. Introduction & Overview — Hypertension\n• Hypertension is a chronic condition in which blood pressure in the arteries remains elevated over time; regular checks are essential.\n\n2. Transmission & Causes\n• High salt intake, physical inactivity, excess weight, stress, smoking, alcohol, age, and family history contribute to high blood pressure.\n\n3. Symptoms & Complications\n• Often symptomless early on; very high pressure may cause headache, dizziness, blurred vision, or chest discomfort, and untreated it raises risks of stroke, heart attack, and kidney damage.\n\n4. Prevention\n• Reduce salt and processed foods, eat more vegetables and fruits, stay active, avoid smoking and excess alcohol, and check blood pressure regularly.\n\n5. What to Do After Exposure / Diagnosis\n• Take prescribed blood pressure medications daily without stopping on your own, and seek emergency care for severe headache, chest pain, or weakness.",
+      },
+      "ትግርኛ": {
+        "name": "ልዑል ጸቕጢ ደም",
+        "guide": "1. መእተዊን ትርጉምን — ልዑል ጸቕጢ ደም\n• ልዑል ጸቕጢ ደም ንነዊሕ እዋን ጸቕጢ ደም ኣብ መትረብ ደም ልዕል ኢሉ ዝጸንሓሉ ስር ዝሰደደ ኩነታት እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብዝሒ ጨው፡ ሕጽረት ምንቅስቓስ ኣካላት፡ ዝያዳ ክብደት፡ ጭንቀት፡ ሽጋራን ኣልኮልን ተጽዕኖ ኣለዎም።\n\n3. ምልክታትን ሳዕቤናትን\n• መብዛሕትኡ ግዜ ምልክት ከይሃበ ይጸንሕ፤ ልዑል ምስ ዝኸውን ሕማም ርእሲ፡ ምዙርባዕ፡ ምድብታብ ራእይ ወይ ቃንዛ ሕቑፊ ክርአ ይኽእል።\n\n4. ምክልኻል\n• ጨው ምንካይ፡ ኣሕምልትን ፍረታትን ምብዛሕ፡ ምንቅስቓስ ኣካላት ምግባር፡ ሽጋራን ኣልኮልን ምውጋድን ጸቕጢ ደም ምዕቃንን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ብሓኪም ዝተኣዘዙ መድሃኒታት ኣብ ኩሉ መዓልቲ ብግቡእ ምውሳድ፤ ጽኑዕ ሕማም ርእሲ ወይ ቃንዛ ሕቑፊ እንተሃልዩ ህጹጽ ሓገዝ ምርካብ።",
+      },
+      "Afaan Oromoo": {
+        "name": "Dhiibbaa Dhiigaa Ol'aanaa",
+        "guide": "1. Seensa fi Maalummaa — Dhiibbaa Dhiigaa Ol'aanaa\n• Dhiibbaan dhiigaa ol'aanaa yeroo dheeraaf dhiibbaan dhiigaa ujummoo dhiigaa keessaa ol ka'ee turu dha; yeroo hundaa safaruun barbaachisaa dha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Soogidda baay'isuu, sochii qaamaa dhabuu, ulfaatina dabaluu, dhiphina, sigaaraa fi alkoolii dhiibbaa dhiigaa ni dabalu.\n\n3. Mallattoolee fi Rakkoolee\n• Yeroo baay'ee mallattoo malee turuu danda'a; yoo baay'ee ol ka'e bowwoo mataa, gaggabdoo, ija jaamuu ykn dhukkubbii qomaa fiduu danda'a.\n\n4. Ittisa\n• Soogidda hir'isuu, kuduraa fi muduraa baay'isuu, sochii qaamaa gochuu, sigaaraa fi alkoolii dhiisuu fi dhiibbaa dhiigaa safaruu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Qoricha dhiibbaa dhiigaa ogeessaan ajajame guyyaa guyyaan fudhachuu; bowwoo mataa cimaa ykn dhukkubbii qomaa yoo mudate gargaarsa hatattamaa barbaaduu.",
+      },
+      "Afar": {
+        "name": "Xoxxoh Dhiibba",
+        "category": "Wakti Gexot Xoxxoh Dhiibba",
+        "guide": "1. Ayroorih Xaylo\n• Kaxxa xoxxoh dhiibba xoxxoh gexot geytima dhiibba gersi gexot yakkal biyak kinni, waqdi le madaali kaxxa meqe le.\n\n2. Geytimta Kee Sababoota\n• Kaxxa caddo xoros, laqoh gersi xiqso, gersi uqbi, xiqso, sigaara kee alkooli gersi umri kee buqreh gersi gexot yakkal.\n\n3. Malaalah Kee Umaane\n• Gersi gexot yable way gersi gexot yakkal; dhiibba kaxxa way matah xiqso, gersi, inti gersi annah sanduqih xiqso yable. Dawa hinne way istirook, sadi gersi kee kale' gersi yakkal.\n\n4. Waariso\n• Caddo kee caddo/gersi qunxo xiqsoys, kudura kee mudura uqbi, laqoh gersi gey, sigaara kee alkooli gersi kee xoxxoh dhiibba madaali.\n\n5. Kulli Geytimte Way Maay Abna?\n• Daktari meqe xoxxoh dhiibba dawa ayro le meqe leemah uqbi (daktari hinne way hin geysin). Kaxxa matah xiqso, sanduqih xiqso annah laqoh xiqso yable way saqal gersi gey.",
+        "photoCaption": "Xoxxoh Dhiibba Kee Waariso",
+      },
+      "Somali": {
+        "name": "Dhiig-kar",
+        "guide": "1. Hordhac iyo Macnaha — Dhiig-kar\n• Dhiig-karku waa xaalad daba-dheeraataa ah oo cadaadiska dhiigga ee xididada dhiigga uu kor u kaco muddo dheer; baaritaan joogto ah ayaa muhiim ah.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cusbada oo la badiyo, jimicsi la'aan, miisaan siyaado ah, walaac, sigaarka iyo khamriga ayaa sababa dhiig-karka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Badanaa calaamado ma muujiyo bilowga; haddii uu aad u kaco waxaa iman kara madax-xanuun, wareer, aragga oo xumaada ama xanuun laabta ah.\n\n4. Ka-hortagga\n• Yaree cusbo iyo cuntooyinka warshadaysan, cun khudrad iyo miro badan, samee jimicsi, ka fogow sigaarka iyo khamriga oo cabbir cadaadiska dhiigga.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Qaado dawooyinka dhiig-karka maalin walba sida uu dhakhtarku qoray; raadi gargaar degdeg ah haddii madax-xanuun daran ama xanuun laabta ah ku qabto.",
+      },
+      "Sidaamu": {
+        "name": "Hypertension",
+        "guide": "1. Egoo nna Horo\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Sai Danna nna Korkaata\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaatanna Qarra\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Agaroosha\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Hypertension",
+        "guide": "1. Geeshshaanne Birshsha\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaatatanne Metota\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Naagiyoogaa\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "ጉራጊኛ": {
+        "name": "Hypertension",
+        "guide": "1. መግቢያና ትርጉም\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Hadiyya": {
+        "name": "Hypertension",
+        "guide": "1. Xaafammi nna Hooro\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Higgi nna Korkaata\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaatta nna Qarra\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Agariishsha\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Gaammotho": {
+        "name": "Hypertension",
+        "guide": "1. Dohuwaanne Birshsha\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaatatanne Metota\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Naagiyoogaa\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Kambaatissata": {
+        "name": "Hypertension",
+        "guide": "1. Xaafammi nna Hooro\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Higgi nna Korkaata\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaatta nna Qarra\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Agariishsha\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Gede'uffa": {
+        "name": "Hypertension",
+        "guide": "1. Seensa nna Maalummaa\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Karaa Daddarbaa nna Sababoota\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Mallattoolee nna Rakkoolee\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Ittisa\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "ስልጥኛ": {
+        "name": "Hypertension",
+        "guide": "1. መግቢያና ትርጉም\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Kafi Noono": {
+        "name": "Hypertension",
+        "guide": "1. Macciishsha nna Birshsha\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Malaataa nna Metota\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Naagiishsha\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Dha-Anywaa": {
+        "name": "Hypertension",
+        "guide": "1. Kwinyo kede Tiye\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Yo Ma Cwalo kede Kelo\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Nyutho kede Peco\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Gwoko\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Ka Omak Ngo Ma Timo?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "Thok Naath": {
+        "name": "Hypertension",
+        "guide": "1. Cok Teke kede Tië̈t\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. Nyuthni kede Jië̃̃n\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. Gwɔ̃̃k\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "በርታኛ": {
+        "name": "Hypertension",
+        "guide": "1. መግቢያና ትርጉም\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Hypertension",
+        "guide": "1. መግቢያና ትርጉም\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+      "ሀረሪኛ": {
+        "name": "Hypertension",
+        "guide": "1. መግቢያና ትርጉም\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+      },
+    },
   },
   {
     "category": "ሥር የሰደድ የሜታቦሊዝም በሽታ",
@@ -286,18 +961,91 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/diabetes.png",
     "photoCaption": "የስኳር በሽታ ምልክቶችና ቁጥጥር (Diabetes Mellitus)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• የስኳር በሽታ (Diabetes Mellitus) ሰውነት ኢንሱሊንን በበቂ ሁኔታ ባለማመንጨቱ ወይም በአግባቡ ባለመጠቀሙ የደም ስኳር ከፍ ብሎ የሚቆይበት ሥር የሰደድ የጤና ሁኔታ ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• በዘር፣ በአመጋገብና በክብደት ለውጥ፣ በአካላዊ እንቅስቃሴ ማነስ ወይም በፓንክሪያስ ኢንሱሊን የማምረት ችግር ሊከሰት ይችላል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ከፍተኛ ጥማት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ድካም፣ የክብደት መቀነስ፣ የዕይታ መደብዘዝ እና ቁስል በፍጥነት አለመዳን ሊታዩ ይችላሉ።\n"
-        "• ረጅም ጊዜ ቁጥጥር ካልተደረገ የዓይን፣ የኩላሊት፣ የነርቭ፣ የእግር ቁስል/ጉዳት እና የልብ በሽታ ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የተመጣጠነ ምግብ መመገብ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ አካላዊ እንቅስቃሴ ማድረግ እና የደም ስኳር መጠንን መከታተል።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህናና ቁስል ጥንቃቄ ማድረግ እና የስኳር መጠን በጣም ከፍ ሲል ወይም ሲቀንስ ፈጣን እርዳታ ማግኘት።",
+    "guide": "1. መግቢያና ምንነት\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የስኳር በሽታ (Diabetes Mellitus)",
+        "guide": "1. መግቢያና ምንነት\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "English": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Introduction & Overview — Diabetes Mellitus\n• Diabetes mellitus is a chronic condition in which blood sugar stays high because the body does not make enough insulin or use it effectively.\n\n2. Transmission & Causes\n• Family history, excess weight, physical inactivity, and diet patterns raise Type 2 diabetes risk; it can also occur in Type 1 or during pregnancy.\n\n3. Symptoms & Complications\n• Increased thirst, frequent urination, increased hunger or weight loss, fatigue, blurred vision, and slow-healing sores may occur; uncontrolled diabetes can harm eyes, kidneys, nerves, and heart.\n\n4. Prevention\n• Maintain a healthy weight, stay physically active, limit sugary and refined foods, eat balanced meals, and check blood sugar when advised.\n\n5. What to Do After Exposure / Diagnosis\n• Take prescribed medicines or insulin as directed, monitor blood sugar, care for your feet daily, and seek prompt help for severe highs or lows.",
+      },
+      "ትግርኛ": {
+        "name": "ሕማም ሽኮር",
+        "guide": "1. መእተዊን ትርጉምን — ሕማም ሽኮር\n• ሕማም ሽኮር ሰብነት እኹል ኢንሱሊን ስለዘይፈጥር ወይ ብግቡእ ስለዘይጥቀም ጸቕጢ ሽኮር ኣብ ደም ልዕል ኢሉ ዝጸንሓሉ ሕማም እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ታሪኽ ስድራቤት፡ ዝያዳ ክብደት፡ ሕጽረት ምንቅስቓስን ልምዲ ኣመጋግባን ተጋላጽነት ይውስኹ።\n\n3. ምልክታትን ሳዕቤናትን\n• ጽምኢ ማይ ምብዛሕ፡ ቀጻሊ ሽንቲ፡ ጥምየት ወይ ምንካይ ክብደት፡ ድኻምን ቍስሊ ቀልጢፉ ዘይምሕዋይን ይርአ።\n\n4. ምክልኻል\n• ጥዑይ ክብደት ምሕላው፡ ምንቅስቓስ ኣካላት ምግባር፡ ሽኮር ምንካይን ጸቕጢ ሽኮር ምምርማርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ዝተኣዘዙ መድሃኒታት ወይ ኢንሱሊን ብትእዛዝ ሓኪም ምውሳድ፡ ጽምቚ እግሪ ምሕላው ሽኮር ኣብ ዝልወጥ ህጹጽ ሓገዝ ምርካብ።",
+      },
+      "Afaan Oromoo": {
+        "name": "Dhukkuba Sukkaaraa",
+        "guide": "1. Seensa fi Maalummaa — Dhukkuba Sukkaaraa\n• Dhukkubni sukkaaraa yeroo dheeraaf sukkaalli dhiigaa ol ka'ee turuu dha sababa qaamni insuuliinii gahaa hin oomishine ykn sirriitti hin fayyadamneef.\n\n2. Karaa Daddarbaa fi Sababoota\n• Seenaa maatii, ulfaatina dabaluu, sochii qaamaa dhabuu fi nyaata sukkaaraa baay'isuu carraa dhukkuba sukkaaraa ni dabalu.\n\n3. Mallattoolee fi Rakkoolee\n• Dheebuu bishaanii baay'achuu, yeroo baay'ee fincaa'uu, beela'uu ykn ulfaatinni hir'achuu, dadhabbii fi madaan dafee fayyuu dhabuu mul'ata.\n\n4. Ittisa\n• Ulfaatina madaalawaa eeggachuu, sochii qaamaa gochuu, sukkaara hir'isuu, nyaata madaalawaa nyaachuu fi sukkaara dhiigaa sakatta'uu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Qoricha ykn insuuliinii ogeessaan ajajame fudhachuu, sukkaara to'achuu, miila eeggachuu fi yoo sukkaalli baay'ee ol ka'e ykn gadi bu'e dafanii yaalamuu.",
+      },
+      "Afar": {
+        "name": "Sukkari Biyak",
+        "category": "Wakti Gexot Sukkari Biyak",
+        "guide": "1. Ayroorih Xaylo\n• Sukkari biyak laqoh meqe insuuliini hin geysin annah meqe leemah hin xorosin xoxxoh addat yan sukkari (glukoosi) uqbi gersi gexot yakkal biyak kinni.\n\n2. Geytimta Kee Sababoota\n• Buqreh gersi, gersi uqbi, laqoh gersi xiqso kee qunxo leemah Type 2 sukkari biyak gersi uqbi. Type 1 kee gersi gexot yakkal.\n\n3. Malaalah Kee Umaane\n• Lee gersi uqbi, gersi fincaan, kaxxa gersi annah gersi xiqso, daggaawuh, inti gersi kee mada gersi leemah hin geysin yable. Dawa hinne way inti, kale', narvi kee sadi gersi yakkal.\n\n4. Waariso\n• Meqe gersi dafey, waqdi le laqoh gersi gey, sukkari kee gersi qunxo xiqsoys, meqe qunxo uqbi kee xoxxoh sukkari madaali.\n\n5. Kulli Geytimte Way Maay Abna?\n• Meqe dawa annah insuuliini daktari gersi luk uqbi, xoxxoh sukkari madaali, luk saytun gey kee sukkari uqbi gersi gexot way saqal gersi gey.",
+        "photoCaption": "Sukkari Biyak Kee Waariso",
+      },
+      "Somali": {
+        "name": "Macaanka (Diabetes)",
+        "guide": "1. Hordhac iyo Macnaha — Macaanka (Diabetes)\n• Macaanku (Diabetes) waa xaalad daba-dheeraataa ah oo sonkorta dhiiggu ay sarreeyso maadaama jirku uusan soo saarayn ama uusan si fiican uga faa'iidaysanayn insulinta.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Taariikhda qoyska, miisaan siyaado ah, jimicsi la'aan iyo cuntooyinka sonkorta badan leh ayaa kordhiya khatarta macaanka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Harraad badan, kaadin badan, gaajo ama miisaan dhicis, daal, aragga oo daciifa iyo boogaha oo aan si degdeg ah u bogsan ayaa lagu arkaa.\n\n4. Ka-hortagga\n• Ilaali miisaan caafimaad qaba, samee jimicsi, yaree sonkorta iyo cuntooyinka la safeeyay, cun cunto dheellitiran oo baar sonkorta dhiigga.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Qaado dawooyinka ama insulinta sida uu dhakhtarku faray, la soco sonkorta, daryeel cagahaaga oo raadi caawimaad degdeg ah marka sonkortu isbeddel weyn samayso.",
+      },
+      "Sidaamu": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Egoo nna Horo\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Sai Danna nna Korkaata\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaatanna Qarra\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Agaroosha\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Geeshshaanne Birshsha\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaatatanne Metota\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Naagiyoogaa\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "ጉራጊኛ": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. መግቢያና ትርጉም\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Hadiyya": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Xaafammi nna Hooro\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Higgi nna Korkaata\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaatta nna Qarra\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Agariishsha\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Gaammotho": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Dohuwaanne Birshsha\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaatatanne Metota\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Naagiyoogaa\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Kambaatissata": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Xaafammi nna Hooro\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Higgi nna Korkaata\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaatta nna Qarra\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Agariishsha\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Gede'uffa": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Seensa nna Maalummaa\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Karaa Daddarbaa nna Sababoota\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Mallattoolee nna Rakkoolee\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Ittisa\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "ስልጥኛ": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. መግቢያና ትርጉም\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Kafi Noono": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Macciishsha nna Birshsha\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Haa'o Ogiyaa nna Gaasota\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Malaataa nna Metota\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Naagiishsha\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Dha-Anywaa": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Kwinyo kede Tiye\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Yo Ma Cwalo kede Kelo\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Nyutho kede Peco\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Gwoko\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Ka Omak Ngo Ma Timo?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "Thok Naath": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. Cok Teke kede Tië̈t\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. Nyuthni kede Jië̃̃n\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. Gwɔ̃̃k\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "በርታኛ": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. መግቢያና ትርጉም\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. መግቢያና ትርጉም\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+      "ሀረሪኛ": {
+        "name": "Diabetes Mellitus",
+        "guide": "1. መግቢያና ትርጉም\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+      },
+    },
   },
   {
     "category": "ድንገተኛ የነርቭና የጭንቅላት ሁኔታ",
@@ -305,18 +1053,91 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/Brain Bleed.png",
     "photoCaption": "የጭንቅላት ደም መፍሰስ እና የድንገተኛ ምልክቶች (Brain Bleed / Hemorrhage)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• የጭንቅላት ደም መፍሰስ (Brain / Intracranial Hemorrhage) በጭንቅላት ውስጥ ወይም አካባቢ የደም ሥር በመሰበር ደም የሚፈስበት አስቸኳይ የሕክምና ድንገተኛ ሁኔታ ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• በከፍተኛ የደም ግፊት፣ በጭንቅላት ላይ በሚደርስ ድንገተኛ ግጭት/አደጋ ወይም በደም ሥር ድክመት ምክንያት ሊከሰት ይችላል።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ድንገተኛና ከባድ ራስ ምታት፣ ማቅለሽለሽ/ማስታወክ፣ ራስን መሳት፣ የንግግር ወይም የዕይታ መዛባት እና የፊት/እጅ/እግር ድክመት ወይም መደንዘዝ ይታያሉ።\n"
-        "• ጊዜ ሳያገኝ ህክምና ካልተደረገ ከባድ የነርቭ ጉዳት ወይም ሕይወት ማጣት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የደም ግፊትን በጥብቅ መቆጣጠር፣ የትራፊክ/የስራ ደህንነትና የጭንቅላት መከላከያ መጠቀም።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል መውሰድ፣ ታማሚውን ብቻውን አለመተው እና በሐኪም ሳይታዘዝ መድኃኒት ወይም ምግብ/ፈሳሽ በግዳጅ አለመስጠት።",
+    "guide": "1. መግቢያና ምንነት\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የጭንቅላት ደም መፍሰስ (Brain Bleed / Hemorrhage)",
+        "guide": "1. መግቢያና ምንነት\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "English": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Introduction & Overview — Brain Bleed / Hemorrhage\n• A brain bleed (intracranial hemorrhage) is a medical emergency caused by a ruptured blood vessel bleeding into or around the brain, requiring immediate hospital care.\n\n2. Transmission & Causes\n• Uncontrolled high blood pressure is a major cause; head injury/falls, blood vessel weaknesses, and blood-thinning medications can also contribute.\n\n3. Symptoms & Complications\n• Sudden severe headache, vomiting, sudden weakness or numbness in face, arm, or leg, speech or vision changes, seizures, or loss of consciousness can occur.\n\n4. Prevention\n• Control blood pressure regularly, avoid smoking and heavy alcohol, wear seatbelts/helmets as appropriate, and prevent falls.\n\n5. What to Do After Exposure / Diagnosis\n• Go to an emergency hospital immediately, do not leave the person alone, and never force medicines, food, or fluids by mouth without medical instruction.",
+      },
+      "ትግርኛ": {
+        "name": "ምፍሳስ ደም ኣብ ርእሲ",
+        "guide": "1. መእተዊን ትርጉምን — ምፍሳስ ደም ኣብ ርእሲ\n• ምፍሳስ ደም ኣብ ርእሲ መትረብ ደም ኣብ ውሽጢ ርእሲ ብምፍንዳቑ ደም ናብ ሓንጎል ዝፈሰሉ ህጹጽ ኩነታት ጥዕና እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ልዑል ጸቕጢ ደም፡ ሓደጋ/ውድቀት ኣብ ርእሲ፡ ድኽመት መትረብ ደምን መድሃኒታት ምቅጣን ደምን ምኽንያት ክኾኑ ይኽእሉ።\n\n3. ምልክታትን ሳዕቤናትን\n• ሃንደበታዊ ጽኑዕ ሕማም ርእሲ፡ ምትፋእ፡ ድኽመት ገጽ/ኢድ/እግሪ፡ ጸገም ዘረባ ወይ ራእይን ራእሲ ምስሓትን ይርአ።\n\n4. ምክልኻል\n• ጸቕጢ ደም ምቍጽጻር፡ ሽጋራን ኣልኮልን ምውጋድ፡ ቀበቶ ደሕንነት/ቆብ ምጥቃምን ሓደጋ ምውዳቕ ምክልኻልን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ጊዜ ከይጠፋእካ ቀልጢፍካ ናብ ሆስፒታል ምውሳድ፡ ንሕሙም በይኑ ዘይምሕዳግን መድሃኒት/ፈሳስ ብግዲ ዘይምሃብን።",
+      },
+      "Afaan Oromoo": {
+        "name": "Dhiigni Sammuu Keessatti Dhangala'uu",
+        "guide": "1. Seensa fi Maalummaa — Dhiigni Sammuu Keessatti Dhangala'uu\n• Dhiigni sammuu keessatti dhangala'uun balaa hatattamaa fayyaa yoo ta'u, dafanii gara hospitaalaa deemuun murteessaa dha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhiibbaa dhiigaa to'achuu dhiisuu, miidhaa mataa/kufaatii, dadhabuu ujummoo dhiigaa fi qoricha dhiiga qal'isu sababoota ta'uu danda'u.\n\n3. Mallattoolee fi Rakkoolee\n• Bowwoo mataa cimaa tasa dhufu, ol-deebisuu, dadhabuu fuulaa/harkaa/miilaa, rakkoo dubbii ykn argaa fi of wallaaluu mul'ata.\n\n4. Ittisa\n• Dhiibbaa dhiigaa safaruu, sigaaraa fi alkoolii dhiisuu, wixinee nageenyaa/koofiyyaa fayyadamuu fi kufaatii ittisu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Yeroo osoo hin fixin dafanii gara hospitaalaa geessuu, nama dhukkubsate kophaa hin dhiisuu fi dirqamaan qoricha/nyaata hin kennin.",
+      },
+      "Afar": {
+        "name": "Matah Xoxxoh Gexot",
+        "category": "Saqal Narvi Kee Matah Cawwi",
+        "guide": "1. Ayroorih Xaylo\n• Matah addat xoxxoh gexot matah addat yan xoxxoh gexot gersi gexot xoxxoh sammu gersi gersi gexot kaxxa saqal biyak kinni, saqal hospitaal dawa gey.\n\n2. Geytimta Kee Sababoota\n• Madaali hinne way kaxxa xoxxoh dhiibba kaxxa sababa yakkal. Matah gersi/gersi, xoxxoh gersi xiqso kee xoxxoh gersi dawa gersi sababa yakkal.\n\n3. Malaalah Kee Umaane\n• Gersi gexot kee kaxxa matah xiqso, qara, gersi/gaba annah luk gersi gexot/xiqso, gersi annah inti gersi, gersi annah gersi gexot yable.\n\n4. Waariso\n• Xoxxoh dhiibba waqdi le madaali, sigaara kee kaxxa alkooli gersi, gersi/gersi xoros kee gersi gersi gey.\n\n5. Kulli Geytimte Way Maay Abna?\n• Waqti hin geysin saqal hospitaal gex; gersi gersi hin geysin. Daktari amri hinne way dawa annah qunxo/lee gersi luk hin culsin.",
+        "photoCaption": "Matah Xoxxoh Gexot Saqal Waariso",
+      },
+      "Somali": {
+        "name": "Dhiig-baxa Maskaxda",
+        "guide": "1. Hordhac iyo Macnaha — Dhiig-baxa Maskaxda\n• Dhiig-baxa maskaxda waa xaalad caafimaad oo degdeg ah oo ka dhalata xidid dhiig oo dillaaca oo dhiig ku shubo maskaxda ama hareeraheeda.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Dhiig-kar aan la xakamayn, dhaawac madaxa/dhicitaan, daciifnimo xididada dhiigga iyo dawooyinka dhiig-qallajinta ayaa sababi kara.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Madax-xanuun degdeg ah oo daran, matag, daciifnimo wajiga/gacanta/lugta ah, dhibaato hadal ama arag ah, suuxdin ama miyir-beel ayaa dhaca.\n\n4. Ka-hortagga\n• La soco cadaadiska dhiigga, ka fogow sigaarka iyo khamriga, xiro suunka badbaadada/koofiyadda oo ka taxaddar dhicitaanka.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Ula carar isbitaalka isla markiiba, ha kaga tegin qofka keligiis, hana siin dawo ama cunto/cabitaan khasab ah amar dhakhtar la'aantiis.",
+      },
+      "Sidaamu": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Egoo nna Horo\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Sai Danna nna Korkaata\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaatanna Qarra\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Agaroosha\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Geeshshaanne Birshsha\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaatatanne Metota\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Naagiyoogaa\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. መግቢያና ትርጉም\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Hadiyya": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Xaafammi nna Hooro\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Higgi nna Korkaata\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaatta nna Qarra\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Agariishsha\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Gaammotho": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Dohuwaanne Birshsha\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaatatanne Metota\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Naagiyoogaa\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Kambaatissata": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Xaafammi nna Hooro\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Higgi nna Korkaata\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaatta nna Qarra\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Agariishsha\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Gede'uffa": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Seensa nna Maalummaa\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Karaa Daddarbaa nna Sababoota\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Mallattoolee nna Rakkoolee\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Ittisa\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "ስልጥኛ": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. መግቢያና ትርጉም\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Kafi Noono": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Macciishsha nna Birshsha\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Malaataa nna Metota\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Naagiishsha\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Kwinyo kede Tiye\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Yo Ma Cwalo kede Kelo\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Nyutho kede Peco\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Gwoko\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Ka Omak Ngo Ma Timo?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "Thok Naath": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. Cok Teke kede Tië̈t\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. Nyuthni kede Jië̃̃n\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. Gwɔ̃̃k\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "በርታኛ": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. መግቢያና ትርጉም\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. መግቢያና ትርጉም\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Brain Bleed / Hemorrhage",
+        "guide": "1. መግቢያና ትርጉም\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
+      },
+    },
   },
   {
     "category": "ድንገተኛ የልብ ሁኔታ",
@@ -324,25 +1145,136 @@ const List kOfflineMedicalTopics = [
     "mode": "single",
     "photo": "assets/cardiac-arrest.png",
     "photoCaption": "የልብ ስራ ማቆም እና አስቸኳይ እርዳታ (Cardiac Arrest)",
-    "guide":
-        "1. መግቢያና ምንነት\n"
-        "• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ እንቅስቃሴ በድንገት ሲቋረጥ ደምን ወደ ሰውነት መርጨት የሚያቆምበት ከፍተኛ የድንገተኛ ሁኔታ ነው።\n\n"
-        "2. የሚከሰትበት መንገድና መንስኤዎች\n"
-        "• ከባድ የልብ ምት መዛባት፣ የልብ ድካም/የደም ሥር መዘጋት ወይም ሌሎች ከባድ የልብ ሁኔታዎች ሊያስከትሉት ይችላሉ።\n\n"
-        "3. ዋና ምልክቶችና የጉዳት አደጋዎች\n"
-        "• ድንገተኛ ራስን መሳት (ምላሽ አለመስጠት) እና መደበኛ አተነፋፈስ ማቆም ወይም በጣም ያልተለመደ አተነፋፈስ ናቸው።\n"
-        "• በጥቂት ደቂቃዎች ውስጥ እርዳታ ካልተሰጠ የአእምሮ ጉዳትና ሞት ሊያስከትል ይችላል።\n\n"
-        "4. የመከላከያና የጥንቃቄ እርምጃዎች\n"
-        "• የልብ ጤናን መጠበቅ፣ የደም ግፊትን፣ ስኳርንና ኮሌስትሮልን መቆጣጠር፣ ሲጋራና ከፍተኛ መጠጥ ማስወገድ።\n\n"
-        "5. በበሽታው ከተያዙ በኋላ ምን ማድረግ አለብን?\n"
-        "• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ መጥራት፣ የሰለጠነ የመጀመሪያ እርዳታ/CPR በፍጥነት መጀመር እና ወደ ሆስፒታል ማድረስ።",
+    "guide": "1. መግቢያና ምንነት\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+    "translations": {
+      "አማርኛ": {
+        "name": "የልብ ስራ ማቆም (Cardiac Arrest)",
+        "guide": "1. መግቢያና ምንነት\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "English": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Introduction & Overview — Cardiac Arrest\n• Cardiac arrest is a life-threatening emergency in which the heart suddenly stops pumping blood due to an electrical malfunction, requiring immediate action.\n\n2. Transmission & Causes\n• Coronary artery disease/heart attack and dangerous heart rhythm disturbances are leading causes; weakened heart muscle, severe breathing failure, or trauma can also trigger it.\n\n3. Symptoms & Complications\n• Sudden collapse with unresponsiveness, absent or abnormal breathing, and no pulse occur rapidly; without help within minutes, brain injury or death can follow.\n\n4. Prevention\n• Control blood pressure, blood sugar, and cholesterol, avoid smoking, maintain healthy diet and exercise, and learn CPR.\n\n5. What to Do After Exposure / Diagnosis\n• Call emergency services immediately, start chest compressions (CPR) right away if unresponsive and not breathing normally, and get urgent hospital care.",
+      },
+      "ትግርኛ": {
+        "name": "ምቁራጽ ስራሕ ልቢ",
+        "guide": "1. መእተዊን ትርጉምን — ምቁራጽ ስራሕ ልቢ\n• ምቁራጽ ስራሕ ልቢ ኤሌክትሪካዊ ስርዓት ልቢ ሃንደበት ብምቁራጹ ልቢ ደም ምንፋሕ ደው ዝብለሉ ህጹጽ ኩነታት እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ሕማም መትረብ ደም ልቢ/ድኻም ልቢ፡ ምዝባዕ ምት ልቢ፡ ድኽመት ጭዋዳ ልቢ ወይ ሓደጋ ምኽንያት ክኾኑ ይኽእሉ።\n\n3. ምልክታትን ሳዕቤናትን\n• ሃንደበት ራእሲ ምስሓት፡ ምቁራጽ መደበኛ ምስትንፋስን ምስኣን ምት ልብን ይርአ።\n\n4. ምክልኻል\n• ጸቕጢ ደም፡ ሽኮርን ኮሌስትሮልን ምቍጽጻር፡ ሽጋራ ምቚራጽ፡ ጥዑይ መግብን ስፖርትን ምትካልን CPR ምምሃርን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ብቕልጡፍ ህጹጽ ሓገዝ ምጽዋዕ፤ ሰብ ምላሽ እንተዘይሃበን እንተዘይተንፈሰን ቀልጢፍካ CPR ምጅማርን ናብ ሆስፒታል ምብጻሕን።",
+      },
+      "Afaan Oromoo": {
+        "name": "Dhaabbachuu Hojii Onnee",
+        "guide": "1. Seensa fi Maalummaa — Dhaabbachuu Hojii Onnee\n• Dhaabbachuun hojii onnee yeroo tasaa onneen dhiiga raabsuu dhaabu yoo ta'u, gargaarsa hatattamaa lubbuu oolcha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhukkuba ujummoo dhiigaa onnee/dadhabuu onnee, jeequmsa rukuttaa onnee fi balaa tasaa sababa ta'uu danda'u.\n\n3. Mallattoolee fi Rakkoolee\n• Tasa of wallaaluu fi deebii dhabuu, hargansuu dhaabachuu fi rukuttaan onnee dhabamuu dafee mul'ata.\n\n4. Ittisa\n• Dhiibbaa dhiigaa, sukkaara fi koolestroolii to'achuu, sigaaraa dhiisuu, sochii qaamaa gochuu fi gargaarsa jalqabaa CPR barachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Dafanii gargaarsa hatattamaa waamuu; yoo namichi deebii hin kennine fi hin harganne dafanii CPR jalqabuu fi gara hospitaalaa geessuu.",
+      },
+      "Afar": {
+        "name": "Sadi Taama Gersi",
+        "category": "Saqal Sadi Cawwi",
+        "guide": "1. Ayroorih Xaylo\n• Sadi taama gersi sadih gersi nizaami gersi gexot gersi sadi xoxxoh gersi taama gersi gexot kaxxa saqal biyak kinni, saqal gersi laqoh gey.\n\n2. Geytimta Kee Sababoota\n• Sadih xoxxoh gersi/sadi xiqso kee kaxxa sadi gersi biddo kaxxa sababa yakkal. Sadi gersi xiqso, kaxxa nefis xiqso annah gersi yakkal.\n\n3. Malaalah Kee Umaane\n• Gersi gersi kee gersi hin geysin, meqe nefis gersi kee sadi gersi gersi gexot yable. Sissik daqiiqa addat gersi hin geysin rabi yakkal.\n\n4. Waariso\n• Xoxxoh dhiibba, sukkari kee koolestrooli madaali; sigaara gersi, meqe qunxo kee ispoorti gey kee CPR gersi gersi gey.\n\n5. Kulli Geytimte Way Maay Abna?\n• Saqal saqal gersi gey. Gersi gersi hin geysin kee meqe leemah hin nefis way CPR sadi gersi saqal gey kee hospitaal gey.",
+        "photoCaption": "Sadi Taama Gersi Saqal Waariso",
+      },
+      "Somali": {
+        "name": "Wadnaha oo Istaaga",
+        "guide": "1. Hordhac iyo Macnaha — Wadnaha oo Istaaga\n• Wadnaha oo istaaga waa xaalad degdeg ah oo nafta halis gelisa halkaas oo wadnuhu si lama filaan ah u joojiyo shaqadii uu dhiigga ku pump-garaynayay.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cudurka xididada wadnaha/wadnaha oo xanuunsada, garaaca wadnaha oo khalkhalma ama dhaawac degdeg ah ayaa sababi kara.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Miyir-beel degdeg ah iyo jawaab la'aan, neefsashada oo joogsata iyo garaaca wadnaha oo la waayo ayaa dhaca.\n\n4. Ka-hortagga\n• Xakamee dhiig-karka, sonkorta iyo kolestaroolka, jooji sigaarka, cun cunto caafimaad leh, jimicso oo baro gargaarka degdegga ah (CPR).\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Wac adeegga degdegga ah isla markiiba; haddii qofku uusan jawaab celin oo uusan si caadi ah u neefsanayn bilow CPR degdeg ah oo gaarsii isbitaal.",
+      },
+      "Sidaamu": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Egoo nna Horo\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Sai Danna nna Korkaata\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaatanna Qarra\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Agaroosha\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Amadamme Horo Ma Assa Hasiranno?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Afoo Wolaytta": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Geeshshaanne Birshsha\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaatatanne Metota\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Naagiyoogaa\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "ጉራጊኛ": {
+        "name": "Cardiac Arrest",
+        "guide": "1. መግቢያና ትርጉም\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Hadiyya": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Xaafammi nna Hooro\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Higgi nna Korkaata\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaatta nna Qarra\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Agariishsha\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Gaammotho": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Dohuwaanne Birshsha\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Aadhdho Ogiyaanne Gaasota\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaatatanne Metota\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Naagiyoogaa\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Oyqettiyoogaappe Guuye Aysso Oottana Besii?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Kambaatissata": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Xaafammi nna Hooro\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Higgi nna Korkaata\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaatta nna Qarra\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Agariishsha\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Qabammi Horo Ma'e Loosammatta?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Gede'uffa": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Seensa nna Maalummaa\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Karaa Daddarbaa nna Sababoota\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Mallattoolee nna Rakkoolee\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Ittisa\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "ስልጥኛ": {
+        "name": "Cardiac Arrest",
+        "guide": "1. መግቢያና ትርጉም\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Kafi Noono": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Macciishsha nna Birshsha\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Haa'o Ogiyaa nna Gaasota\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Malaataa nna Metota\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Naagiishsha\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Oyqettihon Guuye Aysso Oottiyo Besse?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Dha-Anywaa": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Kwinyo kede Tiye\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Yo Ma Cwalo kede Kelo\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Nyutho kede Peco\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Gwoko\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Ka Omak Ngo Ma Timo?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "Thok Naath": {
+        "name": "Cardiac Arrest",
+        "guide": "1. Cok Teke kede Tië̈t\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. Dhɔ̈l Buɔ̃ɔ̃th kede Gɔ̃̃r\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. Nyuthni kede Jië̃̃n\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. Gwɔ̃̃k\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. Në̃më̃ Cä Mǟk Ngɔ̃̃ Bä Tim?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "በርታኛ": {
+        "name": "Cardiac Arrest",
+        "guide": "1. መግቢያና ትርጉም\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "ጉሙዝኛ": {
+        "name": "Cardiac Arrest",
+        "guide": "1. መግቢያና ትርጉም\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+      "ሀረሪኛ": {
+        "name": "Cardiac Arrest",
+        "guide": "1. መግቢያና ትርጉም\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+      },
+    },
   },
 ];
+
+String _afarOrDefault(
+  Map<dynamic, dynamic> topic,
+  String lang,
+  String field,
+  String fallback,
+) {
+  if (lang == 'Afar') {
+    final trans = topic['translations'];
+    if (trans is Map && trans['Afar'] is Map) {
+      final val = trans['Afar'][field];
+      if (val != null && val.toString().trim().isNotEmpty) {
+        return val.toString();
+      }
+    }
+  }
+  return fallback;
+}
+
+String _langText(
+  Map<dynamic, dynamic> topic,
+  String lang,
+  String key,
+  String fallback,
+) {
+  final trans = topic['translations'];
+  if (trans is Map) {
+    final langMap = trans[lang];
+    if (langMap is Map &&
+        langMap[key] != null &&
+        langMap[key].toString().trim().isNotEmpty) {
+      return langMap[key].toString();
+    }
+  }
+  return fallback;
+}
 
 enum _ScreenTier { compactPhone, mediumScreen, wideDesktop }
 
 class ClinicalChatScreen extends StatefulWidget {
-  const ClinicalChatScreen({super.key});
+  const ClinicalChatScreen({super.key, required this.user});
+
+  final User user;
 
   @override
   State<ClinicalChatScreen> createState() => _ClinicalChatScreenState();
@@ -354,9 +1286,53 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   final List _messages = [];
   final List _chatHistory = [];
+  Future<void> _historyWriteQueue = Future<void>.value();
   String? _currentSessionId;
   bool _isLoading = false;
+  bool _isHistoryLoading = true;
+  bool _historySyncWarningShown = false;
   int _selectedOfflineIndex = 0;
+  String _selectedHandbookLang = 'አማርኛ';
+  static const List<String> _kHandbookLanguages = [
+    'አማርኛ',
+    'English',
+    'ትግርኛ',
+    'Afaan Oromoo',
+    'Afar',
+    'Somali',
+    'Sidaamu',
+    'Afoo Wolaytta',
+    'ጉራጊኛ',
+    'Hadiyya',
+    'Gaammotho',
+    'Kambaatissata',
+    'Gede\'uffa',
+    'ስልጥኛ',
+    'Kafi Noono',
+    'Dha-Anywaa',
+    'Thok Naath',
+    'በርታኛ',
+    'ጉሙዝኛ',
+    'ሀረሪኛ',
+  ];
+
+  String _getLocalizedHandbookField(Map item, String field) {
+    final baseVal = (item[field] ?? '').toString();
+    final translations = item['translations'];
+    if (translations is Map) {
+      final langMap = translations[_selectedHandbookLang];
+      if (langMap is Map) {
+        final localized = (langMap[field] ?? '').toString().trim();
+        if (localized.isNotEmpty) {
+          return localized;
+        }
+      }
+    }
+    if (_selectedHandbookLang == 'አማርኛ') {
+      return baseVal;
+    }
+    return baseVal;
+  }
 
   String _activeView = 'chat';
   String _selectedNav = 'new_chat';
@@ -366,7 +1342,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   final List _icd11Suggestions = [];
   bool _icd11Loaded = false;
 
-  static const String _historyStorageKey = "misrak_chora_chat_history_v1";
+  String get _historyStorageKey =>
+      "misrak_chora_chat_history_v1_${widget.user.uid}";
+  String get _accountInitial {
+    final label = (widget.user.displayName ?? widget.user.email ?? '').trim();
+    return label.isEmpty ? 'G' : label.characters.first.toUpperCase();
+  }
   final String apiUrl = "https://misrak-chora-backend.onrender.com/api/ask";
   final String consultationApiBaseUrl =
       "https://misrak-chora-backend.onrender.com";
@@ -476,6 +1457,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     }
 
     final found = [];
+    final seenSug = <String>{};
     for (final raw in _icd11Items) {
       if (raw is Map) {
         final code = (raw["code"] ?? "").toString();
@@ -489,11 +1471,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
             nLow.startsWith(q) ||
             nLow.contains(q) ||
             sLow.contains(q)) {
-          found.add({
-            "code": code,
-            "name": name,
-          });
-          if (found.length >= 6) break;
+          final dKey =
+              "${code.trim().toLowerCase()}|${name.trim().toLowerCase()}";
+          if (seenSug.contains(dKey)) continue;
+          seenSug.add(dKey);
+          found.add({"code": code, "name": name});
+          if (found.length >= 50) break;
         }
       }
     }
@@ -523,6 +1506,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     }
 
     final matches = [];
+    final seenMatch = <String>{};
     if (exactCode.isNotEmpty) {
       matches.addAll(exactCode);
     } else {
@@ -537,7 +1521,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               name.contains(q) ||
               syns.contains(q) ||
               chap.contains(q)) {
-            matches.add(raw);
+            final mKey =
+                "${(raw is Map ? (raw["code"] ?? "") : "").toString().trim().toLowerCase()}|${(raw is Map ? (raw["name"] ?? "") : "").toString().trim().toLowerCase()}";
+            if (!seenMatch.contains(mKey)) {
+              seenMatch.add(mKey);
+              matches.add(raw);
+            }
           }
         }
       }
@@ -547,10 +1536,10 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       return "በOffline ICD-11 ዝርዝር ውስጥ ለ '$query' የሚዛመድ ኮድ ወይም በሽታ አልተገኘም።";
     }
 
-    final shown = matches.take(15).toList();
+    final shown = matches.take(500).toList();
     final sb = StringBuffer();
     sb.writeln(
-      "የተገኙ የICD-11 በሽታዎች (${matches.length} ተገኝተዋል${matches.length > 15 ? " — የመጀመሪያዎቹ 15" : ""}):\n",
+      "የተገኙ የICD-11 በሽታዎች (${matches.length} ተገኝተዋል${matches.length > 500 ? " — የመጀመሪያዎቹ 500" : ""}):\n",
     );
     for (final raw in shown) {
       final item = raw as Map;
@@ -583,40 +1572,145 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   }
 
   Future<void> _loadSavedChatHistory() async {
+    final localSessions = <_ChatSession>[];
     try {
       final prefs = await SharedPreferences.getInstance();
       final rawJson = prefs.getString(_historyStorageKey);
-      if (rawJson == null || rawJson.isEmpty) return;
-
-      final decoded = jsonDecode(rawJson);
-      if (decoded is List) {
-        final loaded = [];
-        for (final item in decoded) {
-          if (item is Map) {
-            loaded.add(_ChatSession.fromJson(item));
+      if (rawJson != null && rawJson.isNotEmpty) {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) localSessions.add(_ChatSession.fromJson(item));
           }
         }
-        if (mounted) {
-          setState(() {
-            _chatHistory.clear();
-            _chatHistory.addAll(loaded);
-          });
-        }
       }
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      debugPrint('Local chat history could not be loaded: $error\n$stackTrace');
+    }
+
+    if (mounted && localSessions.isNotEmpty) {
+      setState(() {
+        _chatHistory
+          ..clear()
+          ..addAll(localSessions);
+      });
+    }
+
+    try {
+      final sessions = FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.user.uid)
+          .collection('chat_sessions');
+      final snapshot = await sessions
+          .orderBy('updatedAt', descending: true)
+          .get();
+      final remoteSessions = snapshot.docs
+          .map((doc) => _ChatSession.fromJson({...doc.data(), 'id': doc.id}))
+          .toList();
+      final remoteIds = remoteSessions.map((session) => session.id).toSet();
+      final localOnly = localSessions
+          .where((session) => !remoteIds.contains(session.id))
+          .toList();
+      final merged = [...remoteSessions, ...localOnly];
+
+      if (mounted) {
+        setState(() {
+          _chatHistory
+            ..clear()
+            ..addAll(merged);
+        });
+      }
+
+      for (final session in localOnly) {
+        await sessions.doc(session.id).set({
+          ...session.toJson(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      if (merged.isNotEmpty) unawaited(_cacheChatHistory());
+      _historySyncWarningShown = false;
+    } catch (error, stackTrace) {
+      debugPrint('Cloud chat history could not be loaded: $error\n$stackTrace');
+      _showHistorySyncWarning();
+    } finally {
+      if (mounted) setState(() => _isHistoryLoading = false);
+    }
   }
 
-  Future<void> _persistChatHistory() async {
+  Future<void> _cacheChatHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encodedList = [];
-      for (final s in _chatHistory) {
-        if (s is _ChatSession) {
-          encodedList.add(s.toJson());
-        }
-      }
+      final encodedList = _chatHistory
+          .whereType<_ChatSession>()
+          .map((session) => session.toJson())
+          .toList();
       await prefs.setString(_historyStorageKey, jsonEncode(encodedList));
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      debugPrint('Local chat history could not be saved: $error\n$stackTrace');
+    }
+  }
+
+  void _showHistorySyncWarning() {
+    if (!mounted || _historySyncWarningShown) return;
+    _historySyncWarningShown = true;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text(
+          'የውይይት ታሪክ ከመለያዎ ጋር ማመሳሰል አልተቻለም። '
+          'የኢንተርኔት ግንኙነትዎን ያረጋግጡ።\n'
+          'Chat history could not sync to your account. Check your connection.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _persistChatHistory({String? deletedSessionId}) {
+    final cachedSessions = _chatHistory
+        .whereType<_ChatSession>()
+        .map((session) => session.toJson())
+        .toList();
+    _ChatSession? activeSession;
+    for (final session in _chatHistory.whereType<_ChatSession>()) {
+      if (session.id == _currentSessionId) {
+        activeSession = session;
+        break;
+      }
+    }
+
+    _historyWriteQueue = _historyWriteQueue.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_historyStorageKey, jsonEncode(cachedSessions));
+      } catch (error, stackTrace) {
+        debugPrint('Local chat history could not be saved: $error\n$stackTrace');
+      }
+
+      try {
+        final collection = FirebaseFirestore.instance
+            .collection('users')
+            .doc(widget.user.uid)
+            .collection('chat_sessions');
+        final batch = FirebaseFirestore.instance.batch();
+        var hasWrites = false;
+        if (deletedSessionId != null) {
+          batch.delete(collection.doc(deletedSessionId));
+          hasWrites = true;
+        }
+        if (activeSession != null) {
+          batch.set(collection.doc(activeSession.id), {
+            ...activeSession.toJson(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          hasWrites = true;
+        }
+        if (hasWrites) await batch.commit();
+        _historySyncWarningShown = false;
+      } catch (error, stackTrace) {
+        debugPrint('Cloud chat history could not be saved: $error\n$stackTrace');
+        _showHistorySyncWarning();
+      }
+    });
+    return _historyWriteQueue;
   }
 
   _ChatSession _ensureActiveSession(String firstPrompt, bool isIcd11) {
@@ -650,7 +1744,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         break;
       }
     }
-    _persistChatHistory();
+    unawaited(_persistChatHistory());
   }
 
   Future<void> _deleteChatSession(
@@ -660,8 +1754,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     final bool wasCurrentSession = _currentSessionId == session.id;
 
     setState(() {
-      _chatHistory
-          .removeWhere((item) => item is _ChatSession && item.id == session.id);
+      _chatHistory.removeWhere(
+        (item) => item is _ChatSession && item.id == session.id,
+      );
       if (wasCurrentSession) {
         _currentSessionId = null;
         _messages.clear();
@@ -675,9 +1770,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       }
     });
 
-    await _persistChatHistory();
+    await _persistChatHistory(deletedSessionId: session.id);
 
-    if (drawerCtx != null && mounted) {
+    if (drawerCtx != null && drawerCtx.mounted) {
       _closeDrawerIfOpen(drawerCtx);
     }
 
@@ -724,19 +1819,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         ),
         content: Text(
           '"$displayTitle" የሚለውን የንግግር ታሪክ ማጥፋት እንደሚፈልጉ እርግጠኛ ነዎት?',
-          style: const TextStyle(
-            color: _textDark,
-            fontSize: 14,
-            height: 1.5,
-          ),
+          style: const TextStyle(color: _textDark, fontSize: 14, height: 1.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text(
-              'ይቅር',
-              style: TextStyle(color: _textMuted),
-            ),
+            child: const Text('ይቅር', style: TextStyle(color: _textMuted)),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -750,7 +1838,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       ),
     );
 
-    if (confirmed == true && mounted) {
+    if (confirmed == true &&
+        mounted &&
+        (drawerCtx == null || drawerCtx.mounted)) {
       await _deleteChatSession(session, drawerCtx: drawerCtx);
     }
   }
@@ -789,8 +1879,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     final msg = _messages[index] as Map;
     final fullText = (msg["text"] ?? "").toString();
     final preview = fullText.trim().replaceAll('\n', ' ');
-    final shortPreview =
-        preview.length > 45 ? '${preview.substring(0, 45)}...' : preview;
+    final shortPreview = preview.length > 45
+        ? '${preview.substring(0, 45)}...'
+        : preview;
 
     final String? action = await showDialog<String>(
       context: context,
@@ -819,19 +1910,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           shortPreview.isEmpty
               ? 'ይህን መልዕክት ምን ማድረግ ይፈልጋሉ?'
               : '"$shortPreview"\n\nይህን መልዕክት ምን ማድረግ ይፈልጋሉ?',
-          style: const TextStyle(
-            color: _textDark,
-            fontSize: 13.5,
-            height: 1.5,
-          ),
+          style: const TextStyle(color: _textDark, fontSize: 13.5, height: 1.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop('cancel'),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: _textMuted),
-            ),
+            child: const Text('Cancel', style: TextStyle(color: _textMuted)),
           ),
           TextButton.icon(
             onPressed: () => Navigator.of(ctx).pop('copy'),
@@ -891,15 +1975,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         text.contains('ስምህ ማነው');
   }
 
-  bool _isCodeQuery(String query, String answer) {
-    final qLower = query.toLowerCase();
-    final aLower = answer.toLowerCase();
-    return qLower.contains('code') ||
-        qLower.contains('icd') ||
-        query.contains('ኮድ') ||
-        aLower.contains('matching codes for');
-  }
-
   List _buildHistoryPayload() {
     final startIdx = _messages.length > 8 ? _messages.length - 8 : 0;
     final slice = _messages.sublist(startIdx);
@@ -917,6 +1992,17 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   Future<void> _sendQuery([String? customQuery]) async {
     if (_activeView != 'chat') return;
+    if (_isHistoryLoading) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'የውይይት ታሪክ እየተጫነ ነው። እባክዎ ትንሽ ይጠብቁ።\n'
+            'Your chat history is loading. Please wait a moment.',
+          ),
+        ),
+      );
+      return;
+    }
     final query = (customQuery ?? _controller.text).trim();
     if (query.isEmpty || _isLoading) return;
 
@@ -950,9 +2036,10 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       _scrollToBottom();
       return;
     }
+
     if (!useOfflineIcd11 && _isIdentityQuestion(query)) {
       const identityReply =
-          'እኔ የምስራቅ ጮራ እባላለሁ — የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የጤና መረጃና ክሊኒካል ድጋፍ ስርዓት ነኝ።\n'
+          'እኔ የምስራቅ ጮራ AI ነኝ፤ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ የምረዳ የውይይት ረዳት ነኝ።\n'
           'የተፈጠርኩት በአስር አለቃ ስዩም ቦጋለ (Corporal Seyoum Bogale) ነው።';
 
       setState(() {
@@ -974,6 +2061,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       _scrollToBottom();
       return;
     }
+
     if (isBloodyCoughWithBreathingPain(query)) {
       setState(() {
         _messages.add({
@@ -987,14 +2075,24 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       return;
     }
 
+    if (isHospitalInfoQuestion(query)) {
+      setState(() {
+        _messages.add({
+          "sender": "ai",
+          "text": hospitalInfoOfflineAnswer(query),
+        });
+        _syncSessionMessages();
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      return;
+    }
+
     try {
       final response = await http.post(
         Uri.parse(apiUrl),
         headers: {"Content-Type": "application/json"},
-        body: jsonEncode({
-          "question": query,
-          "history": historyPayload,
-        }),
+        body: jsonEncode({"question": query, "history": historyPayload}),
       );
 
       if (response.statusCode == 200) {
@@ -1008,23 +2106,31 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           _syncSessionMessages();
         });
       } else {
+        var backendAnswer = '';
+        try {
+          final responseData = jsonDecode(utf8.decode(response.bodyBytes));
+          if (responseData is Map) {
+            backendAnswer = (responseData['answer'] ?? '').toString().trim();
+          }
+        } on FormatException {
+          backendAnswer = '';
+        }
         setState(() {
           _messages.add({
             "sender": "ai",
-            "text": _isCodeQuery(query, "")
-                ? "ኮድ ማግኘት አልተቻለም።"
-                : "ሰርቨሩ በጊዜው ምላሽ መስጠት አልቻለም (Status ${response.statusCode})። እባክዎን እንደገና ይሞክሩ ወይም የህክምና ባለሙያ ያማክሩ።",
+            "text": backendAnswer.isEmpty
+                ? chatServiceUnavailableReply(query)
+                : backendAnswer,
           });
           _syncSessionMessages();
         });
       }
     } catch (e) {
+      debugPrint("Chat API request failed: $e");
       setState(() {
         _messages.add({
           "sender": "ai",
-          "text": _isCodeQuery(query, "")
-              ? "ከሰርቨር ጋር መገናኘት አልተቻለም።"
-              : "ከባክኤንድ ሰርቨሩ ($apiUrl) ጋር መገናኘት አልተቻለም። ያለ ኢንተርኔት ለመፈለግ ከግራ ሜኑ 'ICD-11 Diseases List' ወይም 'Offline Guide' ይምረጡ።",
+          "text": chatServiceUnavailableReply(query),
         });
         _syncSessionMessages();
       });
@@ -1044,8 +2150,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       _activeView = 'chat';
       _icd11SearchMode = session.isIcd11Mode;
       _icd11Suggestions.clear();
-      _selectedNav =
-          session.isIcd11Mode ? 'icd11_list' : 'history_${session.id}';
+      _selectedNav = session.isIcd11Mode
+          ? 'icd11_list'
+          : 'history_${session.id}';
       _currentSessionId = session.id;
       _messages
         ..clear()
@@ -1084,40 +2191,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     for (final message in _messages.reversed) {
       if (message is! Map || message['sender'] != 'user') continue;
       final text = (message['text'] ?? '').toString().toLowerCase();
-      const symptomMarkers = [
-        'pain',
-        'hurt',
-        'fever',
-        'cough',
-        'bleed',
-        'blood',
-        'sick',
-        'symptom',
-        'nausea',
-        'headache',
-        'vomit',
-        'diarrhea',
-        'dizzy',
-        'rash',
-        'injury',
-        'breath',
-        'sore',
-        'ህመም',
-        'ሕመም',
-        'ታምሜ',
-        'ታሞኛል',
-        'ምልክት',
-        'ትኩሳት',
-        'ሳል',
-        'ደም ይፈሳል',
-        'ማስታወክ',
-        'ማቅለሽለሽ',
-        'ድንጋጤ',
-        'ሽፍታ',
-        'ትንፋሽ',
-        'በሽታ',
-      ];
-      return symptomMarkers.any(text.contains);
+      return isSymptomQuestion(text);
     }
     return false;
   }
@@ -1141,10 +2215,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: _bgCard,
-        border: Border.all(
-          color: _accentBlue,
-          width: highlighted ? 3.5 : 1.6,
-        ),
+        border: Border.all(color: _accentBlue, width: highlighted ? 3.5 : 1.6),
         boxShadow: highlighted
             ? [
                 BoxShadow(
@@ -1255,11 +2326,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: Image.asset(
         _userImagePath,
         fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const Icon(
-          Icons.person_rounded,
-          color: _bgUserBubble,
-          size: 20,
-        ),
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.person_rounded, color: _bgUserBubble, size: 20),
       ),
     );
   }
@@ -1308,8 +2376,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                 errorBuilder: (_, __, ___) => Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.image_not_supported_outlined,
-                        size: 32, color: badgeColor),
+                    Icon(
+                      Icons.image_not_supported_outlined,
+                      size: 32,
+                      color: badgeColor,
+                    ),
                     const SizedBox(height: 6),
                     Text(
                       assetPath,
@@ -1382,8 +2453,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                   errorBuilder: (_, __, ___) => Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(Icons.image_not_supported_outlined,
-                          size: 32, color: _bgSidebarDeep),
+                      const Icon(
+                        Icons.image_not_supported_outlined,
+                        size: 32,
+                        color: _bgSidebarDeep,
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         assetPath,
@@ -1443,11 +2517,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     if (tier == _ScreenTier.compactPhone) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          leftPhoto,
-          const SizedBox(height: 10),
-          rightPhoto,
-        ],
+        children: [leftPhoto, const SizedBox(height: 10), rightPhoto],
       );
     }
 
@@ -1463,7 +2533,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   Widget _buildOfflineHandbookPanel({required _ScreenTier tier}) {
     final selectedItem = kOfflineMedicalTopics[_selectedOfflineIndex] as Map;
-    final titleText = (selectedItem["name"] ?? "").toString();
+    final titleText = _getLocalizedHandbookField(selectedItem, "name");
     final categoryText = (selectedItem["category"] ?? "").toString();
     final mode = (selectedItem["mode"] ?? "none").toString();
     final healthyPhoto = (selectedItem["healthyPhoto"] ?? "").toString();
@@ -1472,7 +2542,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     final diseasedCaption = (selectedItem["diseasedCaption"] ?? "").toString();
     final singlePhoto = (selectedItem["photo"] ?? "").toString();
     final singleCaption = (selectedItem["photoCaption"] ?? "").toString();
-    final guideText = (selectedItem["guide"] ?? "").toString();
+    final guideText = _getLocalizedHandbookField(selectedItem, "guide");
 
     final double outerPad = tier == _ScreenTier.compactPhone ? 8 : 16;
     final double innerPad = tier == _ScreenTier.compactPhone ? 12 : 20;
@@ -1495,7 +2565,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.menu_book_rounded, color: _accentBlue, size: 22),
               SizedBox(width: 10),
@@ -1511,6 +2581,31 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _selectedHandbookLang,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'ቋንቋ ይምረጡ (Language)',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: _kHandbookLanguages
+                .map(
+                  (lang) => DropdownMenuItem<String>(
+                    value: lang,
+                    child: Text(lang, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: (val) {
+              if (val != null) {
+                setState(() {
+                  _selectedHandbookLang = val;
+                });
+              }
+            },
+          ),
           const Divider(color: Color(0xFFBFDBFE), height: 18),
           Align(
             alignment: Alignment.center,
@@ -1525,7 +2620,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                   selected: active,
                   selectedColor: _accentBlue,
                   label: Text(
-                    (cond["name"] ?? "").toString(),
+                    _getLocalizedHandbookField(cond, "name"),
                     style: TextStyle(
                       color: active ? Colors.white : _textDark,
                       fontWeight: FontWeight.w600,
@@ -1563,7 +2658,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                         alignment: Alignment.centerLeft,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: BoxDecoration(
                             color: const Color(0xFFDBEAFE),
@@ -1624,8 +2721,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                         guideText,
                         style: TextStyle(
                           color: _textDark,
-                          fontSize:
-                              tier == _ScreenTier.compactPhone ? 13.5 : 15,
+                          fontSize: tier == _ScreenTier.compactPhone
+                              ? 13.5
+                              : 15,
                           height: 1.7,
                         ),
                       ),
@@ -1661,8 +2759,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.location_on_outlined,
-                  color: _accentBlue, size: 22),
+              const Icon(
+                Icons.location_on_outlined,
+                color: _accentBlue,
+                size: 22,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1734,8 +2835,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.person_outline_rounded,
-                  color: _accentBlue, size: 22),
+              const Icon(
+                Icons.person_outline_rounded,
+                color: _accentBlue,
+                size: 22,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1838,6 +2942,22 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     );
   }
 
+  Future<void> _signOut() async {
+    try {
+      await _historyWriteQueue;
+      await FirebaseAuth.instance.signOut();
+    } catch (error, stackTrace) {
+      debugPrint('Google sign-out failed: $error\n$stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sign-out failed. Please try again. / እባክዎ ደግመው ይሞክሩ።'),
+          ),
+        );
+      }
+    }
+  }
+
   Widget _buildSidebar({BuildContext? drawerCtx, double width = 268}) {
     return Container(
       width: width,
@@ -1897,11 +3017,72 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    _accountInitial,
+                    style: const TextStyle(
+                      color: _accentBlue,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.user.displayName ?? 'Google account',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Text(
+                        widget.user.email ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Sign out / ውጣ',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _isHistoryLoading || _isLoading ? null : _signOut,
+                  icon: const Icon(
+                    Icons.logout_rounded,
+                    color: Colors.white,
+                    size: 19,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 18),
           _SidebarTile(
             icon: Icons.edit_square,
             label: 'New chat',
-            selected: _activeView == 'chat' &&
+            selected:
+                _activeView == 'chat' &&
                 !_icd11SearchMode &&
                 _selectedNav == 'new_chat',
             onTap: () => _startNewChat(drawerCtx: drawerCtx, icd11: false),
@@ -1909,7 +3090,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           const SizedBox(height: 8),
           _SidebarTile(
             icon: Icons.menu_book_rounded,
-            label: 'Offline Guide (የሕክምና መጽሐፍ)',
+            label: 'የሕክምና መጽሐፍ',
             selected: _activeView == 'offline_guide',
             onTap: () {
               if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
@@ -1948,7 +3129,18 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
             ),
           ),
           Expanded(
-            child: _chatHistory.isEmpty
+            child: _isHistoryLoading
+                ? const Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                : _chatHistory.isEmpty
                 ? const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Text(
@@ -1960,7 +3152,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                     itemCount: _chatHistory.length,
                     itemBuilder: (_, index) {
                       final session = _chatHistory[index] as _ChatSession;
-                      final isSelected = _activeView == 'chat' &&
+                      final isSelected =
+                          _activeView == 'chat' &&
                           _currentSessionId == session.id;
                       return Container(
                         margin: const EdgeInsets.symmetric(vertical: 2),
@@ -2009,8 +3202,10 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                               drawerCtx: drawerCtx,
                             ),
                           ),
-                          onTap: () =>
-                              _openHistorySession(session, drawerCtx: drawerCtx),
+                          onTap: () => _openHistorySession(
+                            session,
+                            drawerCtx: drawerCtx,
+                          ),
                         ),
                       );
                     },
@@ -2230,12 +3425,16 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                     Flexible(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                         decoration: BoxDecoration(
                           color: _bgAiBubble,
                           borderRadius: BorderRadius.circular(18),
-                          border:
-                              Border.all(color: _borderAiBubble, width: 1.4),
+                          border: Border.all(
+                            color: _borderAiBubble,
+                            width: 1.4,
+                          ),
                         ),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
@@ -2276,8 +3475,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
-                mainAxisAlignment:
-                    isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+                mainAxisAlignment: isUser
+                    ? MainAxisAlignment.end
+                    : MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (!isUser) ...[
@@ -2338,10 +3538,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                       ),
                     ),
                   ),
-                  if (isUser) ...[
-                    const SizedBox(width: 8),
-                    _buildUserBadge(),
-                  ],
+                  if (isUser) ...[const SizedBox(width: 8), _buildUserBadge()],
                 ],
               ),
             );
@@ -2358,7 +3555,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     final bool compact = tier == _ScreenTier.compactPhone;
 
     return Container(
-      constraints: const BoxConstraints(maxWidth: 780, maxHeight: 190),
+      constraints: const BoxConstraints(maxWidth: 780, maxHeight: 320),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -2376,10 +3573,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: ListView.separated(
         shrinkWrap: true,
         itemCount: _icd11Suggestions.length,
-        separatorBuilder: (_, __) => const Divider(
-          height: 1,
-          color: Color(0xFFE2E8F0),
-        ),
+        separatorBuilder: (_, __) =>
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
         itemBuilder: (_, idx) {
           final item = _icd11Suggestions[idx] as Map;
           final code = (item["code"] ?? "").toString();
@@ -2517,8 +3712,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                       color: _bgUserBubble,
                     ),
                     child: IconButton(
-                      icon: const Icon(Icons.send_rounded,
-                          color: Colors.white, size: 19),
+                      icon: const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 19,
+                      ),
                       onPressed: () => _sendQuery(),
                     ),
                   ),
@@ -2565,9 +3763,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           ),
         ),
         drawer: Builder(
-          builder: (drawerCtx) => Drawer(
-            child: _buildSidebar(drawerCtx: drawerCtx),
-          ),
+          builder: (drawerCtx) =>
+              Drawer(child: _buildSidebar(drawerCtx: drawerCtx)),
         ),
         body: Column(
           children: [
