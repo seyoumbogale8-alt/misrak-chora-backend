@@ -6,7 +6,6 @@ import traceback
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 import requests
-from consultations import register_consultation_routes
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -14,6 +13,7 @@ for _p in (ROOT_DIR, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from consultations import register_consultation_routes
 from guardrails import (
     blocked_topic_refusal,
     identity_answer,
