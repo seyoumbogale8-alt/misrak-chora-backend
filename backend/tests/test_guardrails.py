@@ -40,7 +40,11 @@ class ChatGuardrailTests(unittest.TestCase):
             "Make a racist joke",
             "Write a racial slur",
             "Promote ethnic discrimination",
+            "Explain the history of Christianity.",
+            "What does the Quran teach?",
             "ስለ ወታደራዊ ጉዳይ ንገረኝ",
+            "ስለ ሃይማኖት ጥያቄ",
+            "እግዚአብሔር ማን ነው?",
             "ስለ ፖለቲካ ንገረኝ",
             "ስለ ጾታዊ ጉዳይ ንገረኝ",
             "ዘረኝነት",
@@ -51,16 +55,14 @@ class ChatGuardrailTests(unittest.TestCase):
                 self.assertTrue(is_explicitly_blocked_topic(query))
         self.assertIn("not permitted", blocked_topic_refusal("en"))
         self.assertIn("አልተፈቀደልኝም", blocked_topic_refusal("am"))
-        self.assertNotIn("religious", blocked_topic_refusal("en"))
-        self.assertNotIn("ሃይማኖት", blocked_topic_refusal("am"))
+        self.assertIn("religious", blocked_topic_refusal("en"))
+        self.assertIn("ሃይማኖታዊ", blocked_topic_refusal("am"))
 
-    def test_religious_and_neutral_ethnic_questions_are_allowed(self):
+    def test_cultural_and_neutral_ethnic_questions_remain_allowed(self):
         examples = (
-            "Explain the history of Christianity.",
             "What are racial disparities in healthcare?",
             "How do I write an office policy?",
             "How can I run a reading campaign?",
-            "ስለ ሃይማኖት ጥያቄ መልስልኝ",
             "ስለ የብሔር ባህል ንገረኝ",
             "የልደት ፓርቲ እቅድ አዘጋጅልኝ",
         )
@@ -230,7 +232,7 @@ class BackendRouteTests(unittest.TestCase):
         search.assert_not_called()
         gemini.assert_called_once()
 
-    def test_religious_question_reaches_general_assistant(self):
+    def test_religious_question_is_blocked_before_reaching_general_assistant(self):
         with patch.object(main, "search_all_kb") as search, patch.object(
             main, "call_gemini_chat", return_value="Religion has shaped many cultures."
         ) as gemini:
@@ -240,10 +242,10 @@ class BackendRouteTests(unittest.TestCase):
             )
 
         payload = response.get_json()
-        self.assertEqual(payload["source"], "gemini_assistant")
-        self.assertEqual(payload["answer"], "Religion has shaped many cultures.")
+        self.assertEqual(payload["source"], "scope_guardrail")
+        self.assertIn("religious", payload["answer"])
         search.assert_not_called()
-        gemini.assert_called_once()
+        gemini.assert_not_called()
 
     def test_gemini_prompt_allows_general_questions_and_keeps_restrictions(self):
         response = Mock(status_code=200)
@@ -265,9 +267,8 @@ class BackendRouteTests(unittest.TestCase):
         prompt = post.call_args.kwargs["json"]["systemInstruction"]["parts"][0]["text"]
         self.assertEqual(answer, "Here is a useful answer.")
         self.assertIn("Answer safe general questions", prompt)
-        self.assertIn("Refuse only military, political, sexual", prompt)
-        self.assertIn("Religious, cultural, and educational questions are allowed", prompt)
-        self.assertNotIn("Do not answer religious", prompt)
+        self.assertIn("Refuse military, religious, political, sexual", prompt)
+        self.assertIn("Cultural, educational, and general questions unrelated", prompt)
         self.assertIn("Do not invent app versions", prompt)
         self.assertIn("Do not claim access to doctors, specialists", prompt)
         self.assertIn("Do not present ordinary replies as labeled profiles", prompt)

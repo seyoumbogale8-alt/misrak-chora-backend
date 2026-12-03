@@ -6,6 +6,7 @@ import traceback
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 import requests
+from consultations import register_consultation_routes
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -65,6 +66,7 @@ except ModuleNotFoundError:
 
 app = Flask(__name__)
 CORS(app)
+register_consultation_routes(app)
 
 GREETING_AM = (
     "ሰላም! እኔ በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የምገኝ ምስራቅ ጮራ AI ረዳት ነኝ። "
@@ -1872,9 +1874,9 @@ def call_gemini_chat(
         "You are Misrak Chora AI, a helpful conversational assistant associated with East Command "
         "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). Answer safe general questions as well as "
         "health questions, including general knowledge, learning, writing, reasoning, and practical "
-        "everyday topics. Refuse only military, political, sexual, or racist/discriminatory requests; "
-        "briefly refuse those topics in the user's language. Religious, cultural, and educational "
-        "questions are allowed. For hospital facts, use only verified "
+        "everyday topics. Refuse military, religious, political, sexual, and racist/discriminatory "
+        "requests; briefly refuse those topics in the user's language. Cultural, educational, and "
+        "general questions unrelated to these restricted topics are allowed. For hospital facts, use only verified "
         "Hospital Information and disclose when a fact is not stored; for other app facts, use only "
         "verified information supplied in context. Do not invent app versions, features, services, "
         "quality claims, or contact details. Do not claim access to doctors, specialists, human review, "

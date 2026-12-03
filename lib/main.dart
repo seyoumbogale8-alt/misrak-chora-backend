@@ -1,5 +1,5 @@
 import 'dart:async';
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +7,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'screens/hospital_info_screen.dart';
+import 'screens/consultation_screen.dart';
+import 'services/chat_guardrails.dart';
 import 'services/offline_medical_triage.dart';
 
 void main() async {
@@ -366,6 +368,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   static const String _historyStorageKey = "misrak_chora_chat_history_v1";
   final String apiUrl = "https://misrak-chora-backend.onrender.com/api/ask";
+  final String consultationApiBaseUrl =
+      "https://misrak-chora-backend.onrender.com";
   static const String _hospitalLogoPath = "assets/logo.jpg";
   static const String _stethoscopeImagePath = "assets/ICONE.png";
   static const String _userImagePath = "assets/user.png";
@@ -937,6 +941,15 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     }
     _scrollToBottom();
 
+    if (isBlockedChatTopic(query)) {
+      setState(() {
+        _messages.add({"sender": "ai", "text": blockedChatTopicReply(query)});
+        _syncSessionMessages();
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      return;
+    }
     if (!useOfflineIcd11 && _isIdentityQuestion(query)) {
       const identityReply =
           'እኔ የምስራቅ ጮራ እባላለሁ — የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የጤና መረጃና ክሊኒካል ድጋፍ ስርዓት ነኝ።\n'
@@ -1055,6 +1068,58 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       _messages.clear();
       _controller.clear();
     });
+  }
+
+  void _openConsultation({BuildContext? drawerCtx}) {
+    if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
+    setState(() {
+      _activeView = 'consultation';
+      _selectedNav = 'consultation';
+      _icd11Suggestions.clear();
+      _controller.clear();
+    });
+  }
+
+  bool _shouldSuggestConsultation() {
+    for (final message in _messages.reversed) {
+      if (message is! Map || message['sender'] != 'user') continue;
+      final text = (message['text'] ?? '').toString().toLowerCase();
+      const symptomMarkers = [
+        'pain',
+        'hurt',
+        'fever',
+        'cough',
+        'bleed',
+        'blood',
+        'sick',
+        'symptom',
+        'nausea',
+        'headache',
+        'vomit',
+        'diarrhea',
+        'dizzy',
+        'rash',
+        'injury',
+        'breath',
+        'sore',
+        'ህመም',
+        'ሕመም',
+        'ታምሜ',
+        'ታሞኛል',
+        'ምልክት',
+        'ትኩሳት',
+        'ሳል',
+        'ደም ይፈሳል',
+        'ማስታወክ',
+        'ማቅለሽለሽ',
+        'ድንጋጤ',
+        'ሽፍታ',
+        'ትንፋሽ',
+        'በሽታ',
+      ];
+      return symptomMarkers.any(text.contains);
+    }
+    return false;
   }
 
   void _scrollToBottom() {
@@ -1858,6 +1923,13 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           ),
           const SizedBox(height: 8),
           _SidebarTile(
+            icon: Icons.medical_services_outlined,
+            label: 'ከሐኪም ጋር ያማክሩ / Consult a Doctor',
+            selected: _activeView == 'consultation',
+            onTap: () => _openConsultation(drawerCtx: drawerCtx),
+          ),
+          const SizedBox(height: 8),
+          _SidebarTile(
             icon: Icons.format_list_bulleted_rounded,
             label: 'ICD-11 Diseases List',
             selected: _activeView == 'chat' && _icd11SearchMode,
@@ -2012,6 +2084,19 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         ),
         clipBehavior: Clip.antiAlias,
         child: const HospitalInfoScreen(),
+      );
+    }
+
+    if (_activeView == 'consultation') {
+      return Container(
+        margin: EdgeInsets.all(padMargin),
+        decoration: BoxDecoration(
+          color: _bgCard,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFBFDBFE)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConsultationScreen(apiBaseUrl: consultationApiBaseUrl),
       );
     }
 
@@ -2357,6 +2442,25 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_shouldSuggestConsultation())
+              Container(
+                constraints: const BoxConstraints(maxWidth: 780),
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _openConsultation,
+                    icon: const Icon(Icons.medical_services_outlined),
+                    label: const Text(
+                      'ከሐኪም ጋር ያማክሩ / Consult a Doctor',
+                    ),
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFFEFF6FF),
+                      foregroundColor: _accentBlue,
+                    ),
+                  ),
+                ),
+              ),
             _buildIcd11SuggestionBar(tier: tier),
             Container(
               constraints: const BoxConstraints(maxWidth: 780),

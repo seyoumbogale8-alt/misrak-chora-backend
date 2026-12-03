@@ -4,6 +4,10 @@ import re
 _BLOCKED_EN = (
     "military", "army", "weapon", "weapons", "combat", "battle", "war",
     "soldier", "warfare", "ammunition", "armed forces", "military operation",
+    "religion", "religious", "faith", "god", "allah", "jesus", "bible", "quran",
+    "church", "mosque", "prayer", "hindu", "hinduism", "buddhist", "buddhism",
+    "judaism", "islam", "muslim", "christian", "christianity", "catholic",
+    "protestant", "orthodox", "theology", "worship",
     "politics", "political", "politician", "election", "president",
     "parliament", "government", "vote", "voting", "political campaign",
     "government policy", "political policy", "democracy", "political party", "porn",
@@ -14,6 +18,9 @@ _BLOCKED_EN = (
 _BLOCKED_AM = (
     "ወታደር", "ወታደራዊ", "ጦርነት", "ጦር", "መሳሪያ", "መሣሪያ", "ጠመንጃ",
     "ቦምብ", "ጥይት",
+    "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
+    "ክርስቲያን", "ክርስትና", "ኦርቶዶክስ", "እስልምና", "ሙስሊም",
+    "መስጊድ", "ቤተክርስቲያን", "ጸሎት", "አምልኮ",
     "ፖለቲካ", "ፖለቲካዊ", "የፖለቲካ ፖሊሲ", "የመንግስት ፖሊሲ",
     "የፖለቲካ ፓርቲ", "የምርጫ እጩ", "የምርጫ ድምፅ", "መንግስት",
     "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ወሲባዊ", "ጾታዊ",
@@ -192,13 +199,13 @@ def scope_refusal(lang: str) -> str:
 def blocked_topic_refusal(lang: str) -> str:
     if lang == "am":
         return (
-            "ይቅርታ፣ ስለ ወታደራዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
+            "ይቅርታ፣ ስለ ወታደራዊ፣ ሃይማኖታዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
             "መመለስ አልተፈቀደልኝም። በዚህ ርዕስ ላይ ውይይቱን እቋርጣለሁ፤ "
             "ሌላ ደህንነቱ የተጠበቀ ርዕስ መጠየቅ ይችላሉ።"
         )
     return (
-        "Sorry, I’m not permitted to assist with military, political, sexual, or racist "
-        "requests. I’ll stop this topic here; you can ask about another topic."
+        "Sorry, I’m not permitted to assist with military, religious, political, sexual, "
+        "or racist requests. I’ll stop this topic here; you can ask about another topic."
     )
 
 
