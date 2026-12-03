@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:firebase_app_check/firebase_app_check.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -24,7 +22,6 @@ class ConsultationScreen extends StatefulWidget {
 
 class _ConsultationScreenState extends State<ConsultationScreen> {
   static const _hospitalPhone = '0252115095';
-  static const _maxReceiptBytes = 5 * 1024 * 1024;
   static const _appCheckSiteKey = String.fromEnvironment(
     'FIREBASE_APP_CHECK_SITE_KEY',
   );
@@ -57,8 +54,6 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
   String _paymentInstructions = '';
   String? _configError;
   String? _submissionMessage;
-  PlatformFile? _receipt;
-  Uint8List? _receiptBytes;
   late final http.Client _httpClient = widget.httpClient ?? http.Client();
 
   String get _configUrl => '${widget.apiBaseUrl}/api/consultation-config';
@@ -128,27 +123,6 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
       providerWeb: ReCaptchaV3Provider(_appCheckSiteKey),
     );
     await _appCheckActivation;
-  }
-
-  Future<void> _pickReceipt() async {
-    final selected = await FilePicker.pickFile(type: FileType.image);
-    if (selected == null) return;
-    final size = await selected.length();
-    if (size == null || size > _maxReceiptBytes) {
-      setState(() {
-        _receipt = null;
-        _receiptBytes = null;
-        _submissionMessage =
-            'Choose an image under 5 MB. / ከ5 ሜባ ያነሰ ምስል ይምረጡ።';
-      });
-      return;
-    }
-    final bytes = await selected.readAsBytes();
-    setState(() {
-      _receipt = selected;
-      _receiptBytes = bytes;
-      _submissionMessage = null;
-    });
   }
 
   String? _requiredText(String? value, String label) {
@@ -227,20 +201,14 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
       if (appCheckToken == null || appCheckToken.isEmpty) {
         throw StateError('Security verification is not ready. Please reload.');
       }
-      final request = http.MultipartRequest('POST', Uri.parse(_submitUrl))
-        ..fields['payload'] = jsonEncode(_requestPayload())
-        ..headers['X-Firebase-AppCheck'] = appCheckToken;
-      if (_receipt != null && _receiptBytes != null) {
-        request.files.add(
-          http.MultipartFile.fromBytes(
-            'receipt',
-            _receiptBytes!,
-            filename: _receipt!.name,
-          ),
-        );
-      }
-      final streamed = await _httpClient.send(request);
-      final response = await http.Response.fromStream(streamed);
+      final response = await _httpClient.post(
+        Uri.parse(_submitUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Firebase-AppCheck': appCheckToken,
+        },
+        body: jsonEncode(_requestPayload()),
+      );
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (response.statusCode != 201) {
         final message = data is Map
@@ -254,8 +222,6 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
         _submissionMessage =
             'ጥያቄዎ ተልኳል። የማጣቀሻ ቁጥር: $requestId\n'
             'Your request was received and is pending staff verification.';
-        _receipt = null;
-        _receiptBytes = null;
         _consent = false;
         _formKey.currentState?.reset();
         _nameController.clear();
@@ -317,16 +283,13 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
           const SizedBox(height: 12),
           _textField(
             _paymentReferenceController,
-            'Transaction ID / Reference Number',
+            'የግብይት ማጣቀሻ ቁጥር / Transaction ID / Reference Number',
+            validator: (value) => _requiredText(value, 'Transaction ID'),
           ),
-          OutlinedButton.icon(
-            onPressed: _pickReceipt,
-            icon: const Icon(Icons.upload_file),
-            label: Text(
-              _receipt == null
-                  ? 'Attach payment receipt (optional if reference entered)'
-                  : _receipt!.name,
-            ),
+          const Text(
+            'የክፍያ ደረሰኝ ፎቶ ማስገባት ለጊዜው አይቻልም፤ የግብይት ማጣቀሻ ቁጥሩን ያስገቡ።\n'
+            'Receipt uploads are unavailable; enter the transaction reference to continue.',
+            style: TextStyle(color: Colors.black54),
           ),
         ],
       );
@@ -363,9 +326,15 @@ class _ConsultationScreenState extends State<ConsultationScreen> {
         ],
       );
     }
+    final label = switch (_category) {
+      'defense_member' => 'የመከላከያ መታወቂያ ቁጥር / Defense Force ID',
+      'civil_service_staff' => 'የሲቪል ሰራተኛ መታወቂያ / Civil Service ID',
+      'pension' => 'የጡረታ መታወቂያ ቁጥር / Pension ID',
+      _ => 'የካርድ ቁጥር / ID or Card Number',
+    };
     return _textField(
       _verificationController,
-      'ID / Card Number (required)',
+      label,
       validator: (value) => _requiredText(value, 'ID/card number'),
     );
   }

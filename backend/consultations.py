@@ -11,7 +11,7 @@ from flask import jsonify, request
 
 HOSPITAL_PHONE = "0252115095"
 RETENTION_DAYS = 90
-MAX_RECEIPT_BYTES = 5 * 1024 * 1024
+MAX_SUBMISSION_BYTES = 32 * 1024
 ALLOWED_CATEGORIES = {
     "defense_member",
     "military_family",
@@ -63,20 +63,6 @@ def _firestore_client():
         project=info["project_id"],
         credentials=_firebase_credentials(info),
     )
-
-
-def _storage_bucket():
-    from google.cloud import storage
-
-    bucket_name = os.environ.get("FIREBASE_STORAGE_BUCKET", "").strip()
-    info = _service_account_info()
-    if not bucket_name or info is None:
-        raise RuntimeError("Private receipt storage is not configured")
-    client = storage.Client(
-        project=info["project_id"],
-        credentials=_firebase_credentials(info),
-    )
-    return client.bucket(bucket_name)
 
 
 def _verify_app_check(token):
@@ -144,7 +130,7 @@ def _clean_text(value):
     return re.sub(r"[\x00-\x1f\x7f]", " ", value).strip()
 
 
-def _validate_payload(payload, receipt_present, private_wing_enabled):
+def _validate_payload(payload, private_wing_enabled):
     if not isinstance(payload, dict):
         return None, "Invalid request data."
 
@@ -165,9 +151,6 @@ def _validate_payload(payload, receipt_present, private_wing_enabled):
         return None, "Choose a valid patient category."
     if payload.get("consent") is not True:
         return None, "Consent is required before submitting."
-    if receipt_present and category != "private_wing":
-        return None, "Receipt images are accepted only for Private Wing requests."
-
     record = {
         "name": name,
         "phone": phone,
@@ -202,10 +185,8 @@ def _validate_payload(payload, receipt_present, private_wing_enabled):
         if not private_wing_enabled:
             return None, "Private consultation payment instructions are not configured."
         payment_reference = _clean_text(payload.get("payment_reference"))
-        if payment_reference and not 3 <= len(payment_reference) <= 100:
+        if not 3 <= len(payment_reference) <= 100:
             return None, "Enter a valid payment transaction reference."
-        if not payment_reference and not receipt_present:
-            return None, "Enter a payment reference or attach a payment receipt."
         record["payment_reference"] = payment_reference
         record["payment_status"] = "pending_manual_verification"
     else:
@@ -216,29 +197,6 @@ def _validate_payload(payload, receipt_present, private_wing_enabled):
         record["verification_status"] = "pending_manual_verification"
 
     return record, None
-
-
-def _read_receipt():
-    upload = request.files.get("receipt")
-    if upload is None:
-        return None, None, None
-    content = upload.stream.read(MAX_RECEIPT_BYTES + 1)
-    if len(content) > MAX_RECEIPT_BYTES:
-        return None, None, "Receipt images must be 5 MB or smaller."
-
-    if content.startswith(b"\xff\xd8\xff"):
-        content_type = "image/jpeg"
-    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
-        content_type = "image/png"
-    elif (
-        len(content) >= 12
-        and content[:4] == b"RIFF"
-        and content[8:12] == b"WEBP"
-    ):
-        content_type = "image/webp"
-    else:
-        return None, None, "Upload a valid JPEG, PNG, or WebP receipt image."
-    return content, content_type, None
 
 
 def register_consultation_routes(app):
@@ -279,65 +237,27 @@ def register_consultation_routes(app):
                 {"error": "Security verification failed. Please reload and try again."}
             ), 401
 
-        if request.content_length and request.content_length > MAX_RECEIPT_BYTES + 64_000:
+        if request.content_length and request.content_length > MAX_SUBMISSION_BYTES:
             return jsonify({"error": "The submission is too large."}), 413
-        if request.mimetype == "multipart/form-data":
-            raw_payload = request.form.get("payload", "")
-            try:
-                payload = json.loads(raw_payload)
-            except (TypeError, ValueError):
-                return jsonify({"error": "Invalid request data."}), 400
-        else:
-            payload = request.get_json(silent=True)
-
-        receipt_bytes, receipt_type, receipt_error = _read_receipt()
-        if receipt_error:
-            return jsonify({"error": receipt_error}), 400
-        if receipt_bytes and not os.environ.get("FIREBASE_STORAGE_BUCKET", "").strip():
-            return jsonify({"error": "Private receipt storage is not configured."}), 503
+        if request.mimetype != "application/json":
+            return jsonify(
+                {"error": "Submit a JSON request. Receipt uploads are disabled."}
+            ), 415
+        payload = request.get_json(silent=True)
 
         private_wing_enabled = bool(
             os.environ.get("CONSULTATION_PAYMENT_INSTRUCTIONS", "").strip()
         )
-        record, validation_error = _validate_payload(
-            payload,
-            receipt_present=receipt_bytes is not None,
-            private_wing_enabled=private_wing_enabled,
-        )
+        record, validation_error = _validate_payload(payload, private_wing_enabled)
         if validation_error:
             return jsonify({"error": validation_error}), 400
 
         request_id = str(uuid.uuid4())
-        receipt_object = None
         try:
-            if receipt_bytes is not None:
-                bucket = _storage_bucket()
-                extension = {
-                    "image/jpeg": "jpg",
-                    "image/png": "png",
-                    "image/webp": "webp",
-                }[receipt_type]
-                receipt_object = (
-                    f"consultation-receipts/{request_id}/{uuid.uuid4()}.{extension}"
-                )
-                blob = bucket.blob(receipt_object)
-                blob.cache_control = "private, no-store"
-                blob.upload_from_string(
-                    receipt_bytes,
-                    content_type=receipt_type,
-                    if_generation_match=0,
-                )
-                record["receipt_object"] = receipt_object
-
             _firestore_client().collection("consultation_requests").document(
                 request_id
             ).create(record)
         except Exception as exc:
-            if receipt_object:
-                try:
-                    _storage_bucket().blob(receipt_object).delete()
-                except Exception:
-                    print("Consultation receipt cleanup failed.")
             print(f"Consultation storage failed ({type(exc).__name__}).")
             return jsonify(
                 {"error": "The request could not be saved. Please try again later."}

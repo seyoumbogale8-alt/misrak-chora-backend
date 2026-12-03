@@ -3,7 +3,6 @@ flask-cors
 requests==2.31.0
 gunicorn
 google-cloud-firestore
-google-cloud-storage
 firebase-admin
 gunicorn
 

@@ -23,7 +23,6 @@ class ConsultationEndpointTests(unittest.TestCase):
                 "FIRESTORE_TTL_ENABLED": "true",
                 "FIREBASE_SERVICE_ACCOUNT_JSON": '{"project_id":"test-project"}',
                 "FIREBASE_APP_CHECK_SITE_KEY": "test-site-key",
-                "FIREBASE_STORAGE_BUCKET": "private-test-bucket",
                 "CONSULTATION_PAYMENT_INSTRUCTIONS": "Hospital payment desk",
             },
             clear=False,
@@ -111,7 +110,7 @@ class ConsultationEndpointTests(unittest.TestCase):
         self.assertEqual(saved["sponsor_id"], "DF-12345")
         self.assertEqual(saved["relationship_note"], "Spouse")
 
-    def test_private_wing_requires_payment_reference_or_receipt(self):
+    def test_private_wing_requires_payment_reference(self):
         with patch("consultations._verify_app_check", return_value=True):
             response = self.client.post(
                 "/api/consultations",
@@ -125,12 +124,9 @@ class ConsultationEndpointTests(unittest.TestCase):
                 },
             )
         self.assertEqual(response.status_code, 400)
-        self.assertIn("payment reference", response.json["error"])
+        self.assertIn("transaction reference", response.json["error"])
 
-    def test_private_request_receipt_is_stored_in_private_bucket(self):
-        blob = Mock()
-        bucket = Mock()
-        bucket.blob.return_value = blob
+    def test_private_request_stores_transaction_reference_without_storage(self):
         document = Mock()
         database = Mock()
         database.collection.return_value.document.return_value = document
@@ -140,31 +136,23 @@ class ConsultationEndpointTests(unittest.TestCase):
             "symptoms": "I have had a headache for two days.",
             "preferred_contact": "phone",
             "patient_category": "private_wing",
+            "payment_reference": "TXN-482913",
             "consent": True,
         }
 
-        with patch("consultations._verify_app_check", return_value=True):
-            with patch("consultations._storage_bucket", return_value=bucket):
-                with patch("consultations._firestore_client", return_value=database):
-                    response = self.client.post(
-                        "/api/consultations",
-                        data={
-                            "payload": json.dumps(payload),
-                            "receipt": (
-                                BytesIO(b"\x89PNG\r\n\x1a\nreceipt"),
-                                "receipt.png",
-                            ),
-                        },
-                        content_type="multipart/form-data",
-                    )
+        with (
+            patch("consultations._verify_app_check", return_value=True),
+            patch("consultations._firestore_client", return_value=database),
+        ):
+            response = self.client.post("/api/consultations", json=payload)
 
         self.assertEqual(response.status_code, 201)
-        blob.upload_from_string.assert_called_once()
         saved = document.create.call_args.args[0]
-        self.assertTrue(saved["receipt_object"].startswith("consultation-receipts/"))
-        self.assertNotIn("receipt_url", saved)
+        self.assertEqual(saved["payment_reference"], "TXN-482913")
+        self.assertEqual(saved["payment_status"], "pending_manual_verification")
+        self.assertNotIn("receipt_object", saved)
 
-    def test_rejects_receipt_that_is_not_an_image(self):
+    def test_rejects_receipt_upload_while_storage_is_disabled(self):
         with patch("consultations._verify_app_check", return_value=True):
             response = self.client.post(
                 "/api/consultations",
@@ -174,8 +162,8 @@ class ConsultationEndpointTests(unittest.TestCase):
                 },
                 content_type="multipart/form-data",
             )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("valid JPEG", response.json["error"])
+        self.assertEqual(response.status_code, 415)
+        self.assertIn("Receipt uploads are disabled", response.json["error"])
 
     def test_rejects_unapproved_origin(self):
         response = self.client.post(
