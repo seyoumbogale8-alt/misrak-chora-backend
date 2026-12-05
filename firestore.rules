@@ -1,27 +1,180 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /hospital_info/{document=**} {
-      allow read: if true;
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hospitalStaff() {
+      return signedIn() && request.auth.token.staff == true;
+    }
+
+    function activeDoctor() {
+      return signedIn()
+        && request.auth.token.doctor == true
+        && exists(/databases/$(database)/documents/doctors/$(request.auth.uid))
+        && get(/databases/$(database)/documents/doctors/$(request.auth.uid)).data.active == true;
+    }
+
+    function canReadConsultation(consultationId) {
+      let consultation = get(
+        /databases/$(database)/documents/consultations/$(consultationId)
+      ).data;
+      return signedIn()
+        && (
+          consultation.patientUid == request.auth.uid
+          || (
+            activeDoctor()
+            && consultation.doctorUid == request.auth.uid
+          )
+        );
+    }
+
+    function canSendConsultationMessage(consultationId) {
+      let consultation = get(
+        /databases/$(database)/documents/consultations/$(consultationId)
+      ).data;
+      return canReadConsultation(consultationId)
+        && consultation.status != 'completed';
+    }
+
+    match /departments/{departmentId} {
+      allow read: if !resource.data.keys().hasAny(['active'])
+        || resource.data.active != false;
       allow write: if false;
     }
 
-    match /departments/{document=**} {
-      allow read: if true;
-      allow write: if false;
+    match /doctors/{doctorUid} {
+      allow get: if signedIn() && request.auth.uid == doctorUid;
+      allow list, create, update, delete: if false;
     }
 
-    match /users/{userId}/chat_sessions/{sessionId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId;
-    }
-
-    match /consultation_requests/{document=**} {
+    match /doctor_usernames/{username} {
       allow read, write: if false;
     }
 
-    match /{document=**} {
-      allow read, write: if false;
+    match /consultations/{consultationId} {
+      allow get, list: if signedIn()
+        && (
+          resource.data.patientUid == request.auth.uid
+          || (
+            activeDoctor()
+            && resource.data.doctorUid == request.auth.uid
+          )
+        );
+      allow create, update, delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if canReadConsultation(consultationId);
+        allow create: if canSendConsultationMessage(consultationId)
+          && request.resource.data.keys().hasOnly([
+            'senderUid',
+            'senderRole',
+            'text',
+            'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid',
+            'senderRole',
+            'text',
+            'createdAt'
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.createdAt == request.time
+          && (
+            (
+              activeDoctor()
+              && request.resource.data.senderRole == 'doctor'
+            )
+            || (
+              (
+                !request.auth.token.keys().hasAny(['doctor'])
+                || request.auth.token.doctor != true
+              )
+              && request.resource.data.senderRole == 'patient'
+            )
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /consultation_requests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'userEmail',
+          'userName',
+          'contactPhone',
+          'category',
+          'status',
+          'createdAt',
+          'paymentReference',
+          'eligibilityCard'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'userEmail',
+          'userName',
+          'contactPhone',
+          'category',
+          'status',
+          'createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.category in [
+          'private_patient',
+          'military_member',
+          'military_family',
+          'civil_service_staff',
+          'retiree',
+          'board_member'
+        ]
+        && request.resource.data.userEmail is string
+        && request.resource.data.userEmail.size() <= 320
+        && request.resource.data.userName is string
+        && request.resource.data.userName.size() <= 120
+        && request.resource.data.contactPhone is string
+        && request.resource.data.contactPhone.size() >= 7
+        && request.resource.data.contactPhone.size() <= 25
+        && (
+          (
+            request.resource.data.category == 'private_patient'
+            && request.resource.data.paymentReference is string
+            && request.resource.data.paymentReference.size() >= 2
+            && request.resource.data.paymentReference.size() <= 100
+            && !request.resource.data.keys().hasAny(['eligibilityCard'])
+          )
+          ||
+          (
+            request.resource.data.category != 'private_patient'
+            && request.resource.data.eligibilityCard is string
+            && request.resource.data.eligibilityCard.size() >= 2
+            && request.resource.data.eligibilityCard.size() <= 100
+            && !request.resource.data.keys().hasAny(['paymentReference'])
+          )
+        );
+
+      allow get, list: if signedIn()
+        && (resource.data.uid == request.auth.uid || hospitalStaff());
+
+      allow update: if hospitalStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'reviewedAt',
+          'reviewerUid'
+        ])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewerUid == request.auth.uid;
+
+      allow delete: if false;
     }
   }
 }

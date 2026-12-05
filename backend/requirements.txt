@@ -1,9 +1,8 @@
 flask==3.0.2
 flask-cors
 requests==2.31.0
+firebase-admin>=7.0.0,<8.0.0
 gunicorn
-google-cloud-firestore
-firebase-admin
 gunicorn
 
 flask-cors

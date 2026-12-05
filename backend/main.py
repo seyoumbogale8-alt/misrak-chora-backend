@@ -1,46 +1,18 @@
-﻿import json
+import json
 import os
 import re
 import sys
-import traceback
+import requests
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-import requests
+from guardrails import is_in_scope_query, scope_refusal
+from doctor_consultations import doctor_consultations
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
 for _p in (ROOT_DIR, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
-
-from consultations import register_consultation_routes
-from guardrails import (
-    blocked_topic_refusal,
-    identity_answer,
-    is_explicitly_blocked_topic,
-    is_health_related_query,
-    is_identity_query,
-    is_in_scope_query,
-    is_known_app_info_query,
-    is_response_language_consistent,
-    known_app_info_answer,
-)
-from hospital_info import (
-    HOSPITAL_INFO_AM,
-    HOSPITAL_INFO_EN,
-    HOSPITAL_LOCATION_AM,
-    HOSPITAL_LOCATION_EN,
-    HOSPITAL_PHONE,
-    HOSPITAL_EMAIL,
-    HOSPITAL_FAX,
-    HOSPITAL_POSTAL_BOX,
-    HOSPITAL_PRICE_AM,
-    HOSPITAL_PRICE_EN,
-    HOSPITAL_SERVICES_AM,
-    HOSPITAL_SERVICES_EN,
-    hospital_info_answer,
-    is_hospital_info_query,
-)
 
 try:
     from icd11_kb import ICD11_KB
@@ -66,7 +38,139 @@ except ModuleNotFoundError:
 
 app = Flask(__name__)
 CORS(app)
-register_consultation_routes(app)
+app.register_blueprint(doctor_consultations)
+
+SUPPORTED_LANGUAGES = {
+    "am": "Amharic",
+    "en": "English",
+    "ti": "Tigrinya",
+    "om": "Afaan Oromoo",
+    "aa": "Afar",
+    "so": "Somali",
+}
+
+LANGUAGE_SETUP_MESSAGES = {
+    "am": "የAI መልስ በዚህ ቋንቋ አልተዋቀረም። እባክዎ የGemini አገልግሎት እስኪዘጋጅ ይጠብቁ ወይም የኦፍላይን መመሪያውን ይጠቀሙ።",
+    "en": "AI replies in this language are not configured. Please use the offline guide or try again after the AI service is configured.",
+    "ti": "ኣብዚ ቋንቋ ዝወሃብ AI መልሲ ኣይተዳለወን። እባክኩም እቲ Offline መምርሒ ተጠቀሙ።",
+    "om": "Deebiin AI afaan kanaan hin qophoofne. Maaloo qajeelfama offline fayyadami.",
+    "aa": "Taamoomi AI afat hinnay. Offline qafar gex.",
+    "so": "Jawaabaha AI ee luqaddan lama habayn. Fadlan isticmaal hagaha offline-ka ah.",
+}
+
+AI_SERVICE_MESSAGES = {
+    "am": "የAI አገልግሎቱ ለጊዜው አይገኝም። እባክዎ ቆይተው ይሞክሩ ወይም የኦፍላይን መመሪያውን ይጠቀሙ።",
+    "en": "The AI service is temporarily unavailable. Please try again later or use the offline guide.",
+    "ti": "እቲ AI ኣገልግሎት ንግዚኡ ኣይርከብን። በጃኹም ጸኒሕኩም ፈትኑ ወይ Offline መምርሒ ተጠቀሙ።",
+    "om": "Tajaajilli AI yeroo ammaa hin hojjetu. Maaloo booda yaali ykn qajeelfama offline fayyadami.",
+    "aa": "AI qokol wakti addat hinnay. Offline qafar gex hinnay lakal fanah gex.",
+    "so": "Adeegga AI si ku meel gaar ah uma shaqaynayo. Mar kale isku day ama isticmaal hagaha offline-ka ah.",
+}
+
+
+def _gemini_answer(question: str, language: str, history: list, matches: list) -> str:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
+        raise RuntimeError("GEMINI_MODEL contains unsupported characters")
+
+    conversation = []
+    for item in history[-8:]:
+        if not isinstance(item, dict):
+            continue
+        sender = str(item.get("sender", "")).strip().lower()
+        text = str(item.get("text", "")).strip()
+        if sender in {"user", "ai"} and text:
+            conversation.append(f"{sender}: {text[:1000]}")
+
+    knowledge = []
+    for item in matches[:5]:
+        if not isinstance(item, dict):
+            continue
+        entry = " | ".join(
+            value
+            for value in (
+                f"ICD-11: {item.get('code', '')}",
+                str(item.get("name", "")).strip(),
+                str(item.get("definition", "")).strip()[:1200],
+            )
+            if value and not value.endswith(": ")
+        )
+        if entry:
+            knowledge.append(entry)
+
+    system_instruction = (
+        f"Respond only in {SUPPORTED_LANGUAGES[language]}. "
+        "You are an AI health information assistant, not a doctor. Do not claim to "
+        "diagnose, prescribe, or replace a clinician. Give clear, conversational, "
+        "evidence-based general guidance; ask a concise follow-up question if needed. "
+        "Do not expose private chain-of-thought. Do not invent facts or medication doses. "
+        "Identify emergency warning signs and advise urgent in-person care when appropriate. "
+        "Use supplied knowledge entries only as supporting information, not as proof "
+        "of a diagnosis. Do not repeat identifying personal information. For questions "
+        "about Misrak Chora, state only that it is a health information and clinical "
+        "support system at East Command Level 3 Hospital; do not invent prices, services, "
+        "contact details, or the availability of doctors. Refuse non-health requests "
+        "briefly in the requested language."
+    )
+    user_context = (
+        f"Recent conversation:\n{chr(10).join(conversation[-8:])}\n\n"
+        f"Relevant offline knowledge entries:\n{chr(10).join(knowledge)}\n\n"
+        f"Current question:\n{question[:4000]}"
+    )
+    response = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": api_key},
+        json={
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": user_context}]}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900},
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    candidates = payload.get("candidates", [])
+    if not candidates:
+        raise ValueError("Gemini returned no candidate")
+    parts = candidates[0].get("content", {}).get("parts", [])
+    answer = "\n".join(
+        str(part.get("text", "")).strip()
+        for part in parts
+        if isinstance(part, dict) and part.get("text")
+    ).strip()
+    if not answer:
+        raise ValueError("Gemini returned an empty answer")
+    return clean_plain_text(answer)
+
+IDENTITY_AM = (
+    "እኔ የምስራቅ ጮራ AI እባላለሁ። በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የማገልገልዎ AI ነኝ። "
+    "የተፈጠርኩትም በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የአይ ሲቲ ሙያተኛ በሆነው በአስር አለቃ ስዩም ቦጋለ ነው።"
+)
+
+IDENTITY_EN = (
+    "I am Misrak Chora AI, your AI assistant at East Command Level 3 Hospital. "
+    "I was created by Corporal Seyoum Bogale, an ICT specialist at East Command Level 3 Hospital."
+)
+
+HOSPITAL_INFO_AM = (
+    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል መረጃ፦\n"
+    "- ስም፦ ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል\n"
+    "- የስርዓቱ ስም፦ የምስራቅ ጮራ AI (ክሊኒካል ድጋፍ እና የጤና መረጃ ስርዓት)\n"
+    "- ፈጣሪ፦ አስር አለቃ ስዩም ቦጋለ (የአይ ሲቲ ሙያተኛ - ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል)\n"
+    "- አገልግሎት፦ የተለያዩ የጤና ሁኔታዎችንና የሕክምና ምድቦችን ክሊኒካል መረጃ እንዲሁም የሆስፒታል አጠቃላይ መረጃ ማቅረብ።\n"
+    "- ማሳሰቢያ፦ ከባድ ወይም አጣዳፊ የጤና ምልክት ሲታይ ሳይዘገዩ በቀጥታ ወደ ሆስፒታል ወይም ወደ ሕክምና ባለሙያ መቅረብ ይመከራል።"
+)
+
+HOSPITAL_INFO_EN = (
+    "East Command Level 3 Hospital Information:\n"
+    "- System: Misrak Chora AI (Clinical Decision Support & Health Information System)\n"
+    "- Creator: Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)\n"
+    "- Purpose: Provides clinical guidance and health information as well as hospital details.\n"
+    "- Note: For urgent or severe symptoms, please seek immediate in-person medical evaluation at the hospital."
+)
 
 GREETING_AM = (
     "ሰላም! እኔ በምስራቅ ዕዝ ደረጃ 3 ሆስፒታል የምገኝ ምስራቅ ጮራ AI ረዳት ነኝ። "
@@ -758,35 +862,13 @@ for _entry in ICD11_KB:
         }
     )
 
-ICD11_CODE_SET = frozenset(item["code_l"] for item in PREPARED_KB if item["code_l"])
-
-# Load the detailed Amharic disease handbook for disease-specific fallback answers.
-MEDICOOVER_KB = []
-_medicover_path = os.path.join(BACKEND_DIR, "medicover_am_diseases.json")
-if os.path.exists(_medicover_path):
-    try:
-        with open(_medicover_path, "r", encoding="utf-8") as _medicover_file:
-            _medicover_raw = json.load(_medicover_file)
-        if isinstance(_medicover_raw, list):
-            MEDICOOVER_KB = [row for row in _medicover_raw if isinstance(row, dict)]
-    except (json.JSONDecodeError, OSError) as _medicover_error:
-        print(f"Could not load detailed disease handbook: {_medicover_error}")
-
 
 def clean_plain_text(text: str) -> str:
     return re.sub(r"[*`]+", "", text or "").strip()
 
 
 def detect_language(text: str) -> str:
-    amharic_letters = sum(
-        character.isalpha() and "\u1200" <= character <= "\u137f"
-        for character in text or ""
-    )
-    latin_letters = sum(
-        character.isalpha() and character.isascii()
-        for character in text or ""
-    )
-    return "am" if amharic_letters > latin_letters else "en"
+    return "am" if re.search(r"[\u1200-\u137f]", text or "") else "en"
 
 
 def correct_english_typos(text: str) -> str:
@@ -811,156 +893,19 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned)
 
 
-MEDICOOVER_SEARCH_INDEX = []
-for _row in MEDICOOVER_KB:
-    _title = str(_row.get("title", "") or "")
-    _content = " ".join(
-        str(_row.get(field, "") or "")[:1000]
-        for field in ("overview", "causes", "treatment")
-    )
-    MEDICOOVER_SEARCH_INDEX.append(
-        (_normalize_text(_title), _normalize_text(_content), _row)
-    )
-
-
 def get_greeting_response(query: str, lang: str):
     norm = _normalize_text(query)
-    if norm in AMHARIC_GREETINGS:
-        return GREETING_AM
-    if norm in ENGLISH_GREETINGS:
-        return GREETING_EN
-    return None
-
-
-def is_breathing_related_pain_query(query: str) -> bool:
-    normalized = _normalize_text(query)
-    has_pain = any(
-        term in normalized
-        for term in [
-            "pain",
-            "hurts",
-            "ache",
-            "ህመም",
-            "ሕመም",
-            "ውጋት",
-            "ያመኛል",
-            "የሚያመው",
-            "ያመው",
-            "ይሰማኛል",
-        ]
-    )
-    has_breathing = any(
-        term in normalized
-        for term in [
-            "breath",
-            "breathe",
-            "breathing",
-            "inhale",
-            "inhaling",
-            "inhalation",
-            "inspiration",
-            "አየር ወደ ውስጥ",
-            "ሳስገባ",
-            "ስተነፍስ",
-            "ስትተነፍስ",
-            "ስትተነፍሱ",
-            "ትንፋሽ",
-            "መተንፈስ",
-        ]
-    )
-    return has_pain and has_breathing
-
-
-def is_bloody_cough_with_breathing_pain(query: str) -> bool:
-    normalized = _normalize_text(query)
-    has_bloody_cough = (
-        ("blood" in normalized and "cough" in normalized)
-        or ("ደም" in normalized and "ሳል" in normalized)
-        or "hemoptysis" in normalized
-    )
-    return has_bloody_cough and is_breathing_related_pain_query(normalized)
-
-
-def bloody_cough_with_breathing_pain_guidance(lang: str) -> str:
-    if lang == "en":
-        return (
-            "Pain when breathing in together with coughing blood needs urgent medical "
-            "assessment; the cause cannot be determined in chat. Please go to an "
-            "emergency department now and ask someone nearby to help you. If you are "
-            "in Dire Dawa, East Command Level 3 Hospital is in Koba Camp; call "
-            "0252115095. If breathing becomes difficult or the bleeding increases, "
-            "seek emergency help immediately."
-        )
-    return (
-        "አየር ሲያስገቡ ሕመም ከደም የተቀላቀለበት ሳል ጋር መኖሩ አስቸኳይ ምርመራ "
-        "ይፈልጋል፤ ምክንያቱን በቻት ማወቅ አይቻልም። እባክዎ አሁኑኑ በአቅራቢያዎ ወዳለ "
-        "የድንገተኛ ሕክምና ክፍል ይሂዱ ወይም እርዳታ እንዲያገኙ ሰው ይጠይቁ። "
-        "በድሬዳዋ ከሆኑ፣ በኩባ ካምፕ የሚገኘው የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል "
-        "ይገኛል፤ ስልኩ 0252115095 ነው። ትንፋሽ ከተቸገሩ ወይም ደሙ ከበዛ "
-        "አስቸኳይ እርዳታ ይጠሩ።"
-    )
-
-
-def simple_yes_no_response(query: str):
-    tokens = re.findall(r"[a-z0-9\u1200-\u137f]+", _normalize_text(query))
-    if not tokens:
+    if norm not in AMHARIC_GREETINGS and norm not in ENGLISH_GREETINGS:
         return None
-    if tokens[0] in {"አዎ", "አዎን", "አለ", "አለኝ", "awo", "yes"}:
-        return True
-    if tokens[0] in {"የለም", "የለኝም", "አይ", "yelem", "no"}:
-        return False
-    return None
-
-
-def breathing_related_pain_guidance(lang: str) -> str:
-    if lang == "en":
-        return (
-            "I’m sorry you’re experiencing pain when breathing in. It can have several causes, "
-            "and I can’t diagnose the cause from this symptom alone. Seek emergency care now if "
-            "you have severe trouble breathing, sudden or severe chest pain, fainting, blue lips, "
-            "or cough up blood. If none of these are present but the pain is new, persistent, or "
-            "getting worse, please get checked by a health professional today. Where exactly is "
-            "the pain, when did it start, and are you short of breath right now?"
-        )
-    return (
-        "አየር ወደ ውስጥ ሲያስገቡ ሕመም መሰማቱ አሳሳቢ ሊሆን ይችላል፤ ከጡንቻ መወጠር እስከ የሳንባ "
-        "ወይም የልብ አካባቢ ችግር ድረስ ብዙ መንስኤዎች አሉ፣ ከዚህ ምልክት ብቻ ግን መንስኤውን "
-        "መወሰን አይቻልም። ከባድ የትንፋሽ እጥረት፣ ድንገተኛ ወይም ከባድ የደረት ሕመም፣ ራስ መሳት፣ "
-        "ከንፈር መሰማያዊ መሆን ወይም ደም ማሳል ካለ አሁኑኑ የአስቸኳይ ሕክምና እርዳታ ይፈልጉ "
-        "ወይም ወደ ቅርብ ሆስፒታል ይሂዱ። እነዚህ ከሌሉም ሕመሙ አዲስ ከሆነ፣ ከቀጠለ ወይም "
-        "እየባሰ ከሄደ ዛሬውኑ በጤና ባለሙያ ይመርመሩ። "
-        "ሕመሙ የት አካባቢ ነው እና መቼ ጀመረ? አሁን የትንፋሽ ማጠር አለ?"
-    )
-
-
-def breathing_pain_follow_up_guidance(has_shortness_of_breath: bool, lang: str) -> str:
-    if lang == "en":
-        if has_shortness_of_breath:
-            return (
-                "Because you’re short of breath as well as having pain when breathing in, please "
-                "seek urgent medical care now. Ask someone nearby to help you get to the nearest "
-                "hospital; if breathing is severe or worsening, contact local emergency services. "
-                "When did this start?"
-            )
-        return (
-            "It’s reassuring that you’re not short of breath, but pain when breathing in can still "
-            "need medical assessment. If it is new, persistent, or worsening, please get checked "
-            "today. Seek emergency care if you develop trouble breathing, sudden severe chest pain, "
-            "fainting, blue lips, or cough up blood. Where exactly is the pain, and when did it start?"
-        )
-    if has_shortness_of_breath:
-        return (
-            "የትንፋሽ ማጠር ከአየር ሲያስገቡ ከሚሰማው ሕመም ጋር መኖሩ አስቸኳይ ምርመራ "
-            "ያስፈልገዋል። አሁኑኑ በአቅራቢያዎ ካለ ሰው እርዳታ ጠይቀው ወደ ቅርብ ሆስፒታል "
-            "ይሂዱ፤ የትንፋሽ ችግሩ ከባድ ወይም እየባሰ ከሄደ የአስቸኳይ እርዳታ ይጠሩ። "
-            "ይህ ሁኔታ መቼ ጀመረ?"
-        )
-    return (
-        "የትንፋሽ ማጠር አለመኖሩ ጥሩ ነው። ሆኖም በአየር ሲያስገቡ የሚሰማው ሕመም "
-        "አዲስ ከሆነ፣ ከቀጠለ ወይም እየባሰ ከሄደ ዛሬ በጤና ባለሙያ ይመርመሩ። "
-        "የትንፋሽ ችግር፣ ድንገተኛ ከባድ የደረት ሕመም፣ ራስ መሳት፣ ከንፈር መሰማያዊ መሆን "
-        "ወይም ደም ማሳል ከተከሰተ አስቸኳይ እርዳታ ይፈልጉ። ሕመሙ የት አካባቢ ነው እና መቼ ጀመረ?"
-    )
+    greetings = {
+        "am": GREETING_AM,
+        "en": GREETING_EN,
+        "ti": "ሰላም! ኣብ ጥዕናኻ ወይ ዝስምዓካ ምልክት ብኸመይ ክሕግዘካ እኽእል?",
+        "om": "Akkam! Fayyaa kee ykn mallattoo si mudate irratti akkamitti si gargaaruu danda’a?",
+        "aa": "Salaam! Keeh yan xiqsi hinnay taamoomi kee fanah sin maaqo?",
+        "so": "Salaan! Sideen kaaga caawin karaa caafimaadkaaga ama calaamadaha aad dareemayso?",
+    }
+    return greetings.get(lang, GREETING_EN)
 
 
 def looks_like_typo_or_unclear(query: str, lang: str) -> bool:
@@ -978,15 +923,51 @@ def looks_like_typo_or_unclear(query: str, lang: str) -> bool:
 
 def build_clarification_message(query: str, lang: str) -> str:
     clean_q = clean_plain_text(query)
-    if lang == "en":
-        return (
-            f"I didn't quite catch what you meant by '{clean_q}'. "
-            "Could you describe your symptoms or health question a bit more clearly?"
-        )
-    return (
-        f"'{clean_q}' የሚለው በትክክል አልገባኝም። "
-        "እባክዎ የሚሰማዎትን ምልክት ወይም የጤና ጥያቄ ትንሽ ግልጽ አድርገው ይንገሩኝ።"
-    )
+    messages = {
+        "am": f"'{clean_q}' በትክክል አልገባኝም። እባክዎ የሚሰማዎትን ምልክት ወይም የጤና ጥያቄ ግልጽ አድርገው ይንገሩኝ።",
+        "en": f"I didn't quite catch what you meant by '{clean_q}'. Could you describe your symptoms or health question more clearly?",
+        "ti": f"'{clean_q}' ብግቡእ ኣይተረዳእኩን። እባክካ እቲ ዝስምዓካ ምልክት ወይ ሕቶ ጥዕና ብግልጺ ኣብርሃለይ።",
+        "om": f"'{clean_q}' sirriitti hin hubanne. Maaloo mallattoo ykn gaaffii fayyaa kee ifatti ibsi.",
+        "aa": f"'{clean_q}' an xiqsi ma fahmin. Taamoomi hinnay kee yan malaalah ma gex.",
+        "so": f"Si fiican uma fahmin '{clean_q}'. Fadlan si cad u sharax calaamadaha ama su'aashaada caafimaad.",
+    }
+    return messages.get(lang, messages["en"])
+
+
+def is_identity_query(q_lower: str) -> bool:
+    am_patterns = [
+        "አንተ ማነህ",
+        "አንቺ ማን ነሽ",
+        "ማነህ",
+        "ማን ነህ",
+        "ማን ነሽ",
+        "ስምህ ማነው",
+        "ማን ፈጠረህ",
+        "ማን ሰራህ",
+        "ምስራቅ ጮራ",
+    ]
+    en_patterns = [
+        "who are you",
+        "what is your name",
+        "who created you",
+        "who made you",
+        "who built you",
+    ]
+    return any(p in q_lower for p in am_patterns + en_patterns)
+
+
+def is_hospital_info_query(q_lower: str) -> bool:
+    hospital_keys = [
+        "ሆስፒታል",
+        "ምስራቅ ዕዝ",
+        "ምስራቅ እዝ",
+        "ደረጃ 3",
+        "ደረጃ ሶስት",
+        "hospital",
+        "east command",
+        "level 3",
+    ]
+    return any(k in q_lower for k in hospital_keys)
 
 
 def find_direct_disease_guide(query: str):
@@ -1011,16 +992,14 @@ def translate_disease_title(
         return f"{base_title} (Code: {code})" if (include_code and code) else base_title
     base_title = "የጤና ሁኔታ"
     for key, am_title in DISEASE_AMHARIC_MAP.items():
-        if re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", n_l):
+        if key in n_l:
             base_title = am_title
             break
     return f"{base_title} (ኮድ: {code})" if (include_code and code) else base_title
 
 
 def detect_intent(q_lower: str) -> str:
-    if q_lower.strip() in ICD11_CODE_SET or any(
-        k in q_lower for k in ["ኮድ", "code", "icd-11", "icd11"]
-    ):
+    if any(k in q_lower for k in ["ኮድ", "code", "icd-11", "icd11"]):
         return "code"
     if any(k in q_lower for k in ["መንስኤ", "ምክንያት", "cause", "causes", "why"]):
         return "cause"
@@ -1077,35 +1056,6 @@ def _extract_user_history(history: list) -> list:
     return user_prev
 
 
-def _sanitize_medical_history(history: list) -> list:
-    safe_history = []
-    previous_user_query = ""
-    for item in history:
-        if not isinstance(item, dict):
-            continue
-        sender = str(item.get("sender", "")).strip().lower()
-        text = str(item.get("text", "")).strip()
-        if not text:
-            continue
-        if sender == "user":
-            if is_explicitly_blocked_topic(text):
-                previous_user_query = ""
-                continue
-            is_app_fact = (
-                is_identity_query(text)
-                or is_known_app_info_query(text)
-                or is_hospital_info_query(text)
-            )
-            if is_app_fact or is_in_scope_query(text, previous_user_query):
-                safe_history.append(item)
-                previous_user_query = text
-            else:
-                previous_user_query = ""
-        elif sender == "assistant" and previous_user_query:
-            safe_history.append(item)
-    return safe_history[-12:]
-
-
 def build_contextual_search_query(raw_query: str, history: list) -> str:
     user_prev = _extract_user_history(history)
     if not user_prev:
@@ -1114,12 +1064,6 @@ def build_contextual_search_query(raw_query: str, history: list) -> str:
     if not prior_items:
         return raw_query
     return f"{' '.join(prior_items[-3:])} {raw_query}".strip()
-
-
-def general_ai_unavailable_reply(lang: str) -> str:
-    if lang == "am":
-        return "ይቅርታ፣ የአጠቃላይ መልስ አገልግሎቱ አሁን አይገኝም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
-    return "Sorry, the general answer service is currently unavailable. Please try again later."
 
 
 def extract_terms(query: str):
@@ -1246,42 +1190,15 @@ def _build_conversational_amharic_guidance(
     prev_comb = " ".join(user_prev[:-1] if user_prev and user_prev[-1] == clean_q else user_prev).lower()
     full_ctx = f"{prev_comb} {comb_l}".strip()
 
-    response_tokens = set(re.findall(r"[a-z0-9\u1200-\u137f]+", q_norm))
-    is_yes = bool(response_tokens & {"አዎ", "አዎን", "አለ", "አለኝ", "ይጨምራል", "awo", "yes"})
-    is_no = bool(response_tokens & {"የለም", "የለኝም", "አይጨምርም", "yelem", "no"})
-    has_breathing_pain = is_breathing_related_pain_query(full_ctx)
-    worse_breathing = (
-        any(k in full_ctx for k in ["ትንፋሽ", "ትኩሳት", "breathing", "fever"])
-        or has_breathing_pain
-    ) and is_yes
-    worse_on_breath = any(
-        k in full_ctx
-        for k in [
-            "ስትተነፍስ",
-            "ስትተነፍሱ",
-            "መተንፈስ",
-            "አየር ወደ ውስጥ",
-            "ሳስገባ",
-            "ውጋት",
-            "ልቤን",
-        ]
-    ) and is_yes
+    is_yes = q_norm in {"አዎ", "አዎን", "አለ", "አለኝ", "ይጨምራል", "awo", "yes"}
+    is_no = q_norm in {"የለም", "የለኝም", "አይጨምርም", "yelem", "no"}
+    worse_breathing = any(k in full_ctx for k in ["ትንፋሽ", "ትኩሳት", "breathing", "fever"]) and is_yes
+    worse_on_breath = any(k in full_ctx for k in ["ስትተነፍስ", "ስትተነፍሱ", "መተንፈስ", "ውጋት", "ልቤን"]) and is_yes
     no_help_or_transport = any(k in prev_comb for k in ["ሆስፒታል", "መጓጓዣ", "የሚረዳዎት", "ትንፋሽ", "ትኩሳት"]) and is_no
 
     has_heart_or_stab = any(k in full_ctx for k in ["ልቤን", "ልብ", "ውጋት", "ደረቴ", "ደረት"])
     has_dry_cough = any(k in full_ctx for k in ["ደረቅ ሳል", "ሳል", "ያስለኛል", "cough"])
-    has_breath_change = any(
-        k in full_ctx
-        for k in ["ስትተነፍሱ", "ስትተነፍስ", "ትንፋሽ", "breathing", "ሳስገባ", "አየር ወደ ውስጥ"]
-    ) or has_breathing_pain
-
-    if is_no and is_breathing_related_pain_query(prev_comb):
-        return (
-            "የትንፋሽ ማጠር አለመኖሩ ጥሩ ነው። ሆኖም በአየር ሲያስገቡ የሚሰማው ሕመም "
-            "አዲስ ከሆነ፣ ከቀጠለ ወይም እየባሰ ከሄደ ዛሬ በጤና ባለሙያ ይመርመሩ። "
-            "ሕመሙ ከባድ ከሆነ፣ ራስ መሳት ወይም ደም ማሳል ከተከሰተ አስቸኳይ እርዳታ ይፈልጉ። "
-            "ሕመሙ በደረት የት አካባቢ ነው እና መቼ ጀመረ?"
-        )
+    has_breath_change = any(k in full_ctx for k in ["ስትተነፍሱ", "ስትተነፍስ", "ትንፋሽ", "breathing"])
 
     if no_help_or_transport:
         meaning = (
@@ -1560,17 +1477,6 @@ def _build_tailored_amharic_profile(clean_q: str, comb_l: str, titles_am: list, 
     return None
 
 
-def _short_patient_excerpt(text: str, limit: int) -> str:
-    cleaned = re.sub(r"\s+", " ", clean_plain_text(str(text or ""))).strip()
-    if not cleaned:
-        return ""
-    sentence = re.split(r"(?<=[.!?።])\s+", cleaned, maxsplit=1)[0]
-    if len(sentence) <= limit:
-        return sentence
-    shortened = sentence[:limit].rsplit(" ", 1)[0].rstrip(" ,፣;:")
-    return f"{shortened}..."
-
-
 def build_patient_guidance(
     raw_query: str,
     effective_query: str,
@@ -1582,62 +1488,17 @@ def build_patient_guidance(
     direct = find_direct_disease_guide(effective_query) or find_direct_disease_guide(raw_query)
     if direct:
         if lang == "en":
-            if intent == "cause":
-                detail = _short_patient_excerpt(direct["causes_en"], 220)
-                return f"{direct['name_en']} may be caused by: {detail}\nPlease see a clinician if you may have been exposed."
-            if intent == "action":
-                detail = _short_patient_excerpt(direct["treatment_en"], 240)
-                return f"For {direct['name_en']}: {detail}\nA clinician should confirm the diagnosis and choose treatment."
-            detail = _short_patient_excerpt(direct["meaning_en"], 220)
-            symptoms = _short_patient_excerpt(direct["symptoms_en"], 180)
-            return (
-                f"{direct['name_en']}: {detail}\n"
-                f"Common symptoms include {symptoms}\n"
-                "What symptoms are you experiencing, and when did they start?"
+            return clean_plain_text(
+                f"Meaning ({direct['name_en']}):\n{direct['meaning_en']}\n\n"
+                f"Symptoms:\n{direct['symptoms_en']}\n\n"
+                f"Causes:\n{direct['causes_en']}\n\n"
+                f"Treatment:\n{direct['treatment_en']}"
             )
-        if intent == "cause":
-            detail = _short_patient_excerpt(direct["causes_am"], 220)
-            return f"{direct['name_am']}: {detail}\nይህ በሽታ እንዳለብዎ ከተጠራጠሩ በጤና ተቋም ይመርመሩ።"
-        if intent == "action":
-            detail = _short_patient_excerpt(direct["treatment_am"], 240)
-            return f"ለ{direct['name_am']}: {detail}\nተስማሚውን ሕክምና ሐኪም ይወስናል።"
-        detail = _short_patient_excerpt(direct["meaning_am"], 220)
-        symptoms = _short_patient_excerpt(direct["symptoms_am"], 180)
-        return (
-            f"{direct['name_am']}: {detail}\n"
-            f"የተለመዱ ምልክቶች: {symptoms}\n"
-            "ምን ምልክት እያስቸገረዎት ነው፣ መቼ ጀመረ?"
-        )
-
-    detailed_rows = find_detailed_disease_context(raw_query, limit=1)
-    if detailed_rows:
-        row = detailed_rows[0]
-        title = str(row.get("title", "")).strip()
-        if intent == "cause":
-            detail = _short_patient_excerpt(str(row.get("causes", "")), 240)
-            answer = f"{title} ሊኖሩ የሚችሉ መንስኤዎች: {detail}"
-        elif intent == "action":
-            detail = _short_patient_excerpt(str(row.get("treatment", "")), 260)
-            answer = f"{title} ሲኖር: {detail} ተስማሚውን ሕክምና ሐኪም ይወስናል።"
-        else:
-            detail = _short_patient_excerpt(str(row.get("overview", "")), 320)
-            answer = f"{title}: {detail}"
-        if lang == "en":
-            if intent == "cause":
-                answer = f"Possible causes: {detail}"
-            elif intent == "action":
-                answer = f"What to do: {detail} A clinician should decide the right treatment."
-            else:
-                answer = f"{title}: {detail}"
-            return (
-                f"{answer}\n\n"
-                "This is general information, not a diagnosis. What symptoms do you have, and when did they start? "
-                "Seek urgent care for severe breathing difficulty or confusion."
-            )
-        return (
-            f"{answer}\n\n"
-            "ይህ አጠቃላይ መረጃ እንጂ ምርመራ አይደለም። ምን ምልክት እንዳለዎትና መቼ እንደጀመረ ይንገሩኝ። "
-            "ከባድ የትንፋሽ እጥረት ወይም የንቃተ ህሊና መዛባት ካለ በአስቸኳይ ወደ ሆስፒታል ይሂዱ።"
+        return clean_plain_text(
+            f"ምንነት ({direct['name_am']}):\n{direct['meaning_am']}\n\n"
+            f"ምልክቶች:\n{direct['symptoms_am']}\n\n"
+            f"መንስኤዎች:\n{direct['causes_am']}\n\n"
+            f"ሕክምና:\n{direct['treatment_am']}"
         )
 
     clean_q = clean_plain_text(raw_query)
@@ -1745,265 +1606,12 @@ def build_patient_guidance(
     )
 
 
-def find_detailed_disease_context(query: str, limit: int = 3) -> list:
-    """Search the bundled disease handbook using title and content terms."""
-    normalized = _normalize_text(clean_plain_text(query))
-    stop_words = {
-        "a", "an", "the", "what", "is", "are", "about", "tell", "explain", "please",
-        "symptom", "symptoms", "sign", "signs", "cause", "causes", "treatment", "treat",
-        "manage", "management", "diagnosis", "diagnose", "prevention", "prevent", "cure",
-        "and", "or", "of", "for", "how", "do", "does", "can", "should", "i", "me", "my",
-        "disease", "condition", "syndrome", "disorder",
-        "ስለ", "ምን", "ምልክት", "ምልክቶች", "መንስኤ", "ምክንያት", "ሕክምና", "ህክምና",
-        "እንዴት", "ምንድን", "ነው", "ናቸው", "አለው",
-    }
-    terms = [
-        term
-        for term in re.findall(r"[A-Za-z0-9\u1200-\u137f]+", normalized)
-        if len(term) >= 2 and term not in stop_words
-    ]
-    if not terms:
-        return []
-
-    scored = []
-    for title_normalized, haystack_normalized, row in MEDICOOVER_SEARCH_INDEX:
-        title_matches = sum(term in title_normalized for term in terms)
-        content_matches = sum(term in haystack_normalized for term in terms)
-        score = title_matches * 100 + content_matches
-        if score:
-            scored.append((score, row))
-
-    scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [row for _, row in scored[:limit]]
-
-
-def build_disease_context(query: str, matches: list) -> str:
-    sections = []
-    for row in find_detailed_disease_context(query):
-        title = str(row.get("title", "")).strip()
-        overview = str(row.get("overview", "")).strip()
-        causes = str(row.get("causes", "")).strip()
-        treatment = str(row.get("treatment", "")).strip()
-        sections.append(
-            "DETAILED OFFLINE SOURCE\n"
-            f"Title: {title}\n"
-            f"Overview: {overview[:2200]}\n"
-            f"Causes: {causes[:1800]}\n"
-            f"Treatment: {treatment[:1800]}"
-        )
-
-    for row in matches[:5]:
-        sections.append(
-            "ICD-11 OFFLINE SOURCE\n"
-            f"Code: {row.get('code', '')}\n"
-            f"Name: {row.get('name', '')}\n"
-            f"Definition: {str(row.get('definition', '')).strip()[:2200]}"
-        )
-
-    return "\n\n".join(sections)[:18000]
-
-
-def build_icd_code_answer(match: dict, lang: str) -> str:
-    code = str(match.get("code", "")).strip()
-    name = str(match.get("name", "")).strip()
-    definition = str(match.get("definition", "")).strip()
-    chapter = str(match.get("chapter", "")).strip()
-    if lang == "en":
-        sections = [f"Disease: {name}", f"ICD-11 code: {code}"]
-        if chapter:
-            sections.append(f"Chapter: {chapter}")
-        sections.append(
-            f"Description: {definition}"
-            if definition
-            else "Description: No definition is stored in the offline ICD-11 record."
-        )
-        return clean_plain_text("\n".join(sections))
-
-    translated_name = translate_disease_title(name, lang="am")
-    sections = [f"በሽታ፦ {translated_name}", f"የICD-11 ኮድ፦ {code}"]
-    if not definition:
-        sections.append("ለዚህ በሽታ ዝርዝር መግለጫ በኦፍላይን መዝገቡ ውስጥ አልተመዘገበም።")
-    else:
-        sections.append(
-            "ዝርዝር መግለጫውን በአማርኛ ለማቅረብ የቋንቋ አገልግሎቱ አልተገኘም፤ "
-            "የተመዘገበውን መግለጫ በሌላ ቋንቋ ከመቀላቀል ይልቅ ትክክለኛውን ስምና ኮድ ብቻ አሳያለሁ።"
-        )
-    return clean_plain_text("\n".join(sections))
-
-
-def ensure_icd_code_once(answer: str, code: str, lang: str) -> str:
-    code = str(code or "").strip()
-    cleaned = clean_plain_text(answer)
-    if not code:
-        return cleaned
-
-    cleaned = re.sub(re.escape(code), "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[ \t]+", " ", cleaned)
-    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned).strip(" \n,:;")
-    code_label = (
-        f"የICD-11 ኮድ፦ {code}"
-        if lang == "am"
-        else f"ICD-11 code: {code}"
-    )
-    return f"{cleaned}\n{code_label}" if cleaned else code_label
-
-
-def call_gemini_chat(
-    query: str,
-    history: list,
-    matches: list,
-    lang: str,
-    code_lookup: bool = False,
-) -> str:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        print("Gemini request skipped: GEMINI_API_KEY is not configured")
-        return ""
-
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
-    response_language = "Amharic" if lang == "am" else "English"
-    context = build_disease_context(query, matches)
-    history_text = "\n".join(
-        f"{'User' if str(item.get('sender', '')).lower() == 'user' else 'Assistant'}: "
-        f"{str(item.get('text', '')).strip()}"
-        for item in (history or [])[-12:]
-        if isinstance(item, dict)
-    )
-
-    system_prompt = (
-        "You are Misrak Chora AI, a helpful conversational assistant associated with East Command "
-        "Level 3 Hospital (ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል). Answer safe general questions as well as "
-        "health questions, including general knowledge, learning, writing, reasoning, and practical "
-        "everyday topics. Refuse military, religious, political, sexual, and racist/discriminatory "
-        "requests; briefly refuse those topics in the user's language. Cultural, educational, and "
-        "general questions unrelated to these restricted topics are allowed. For hospital facts, use only verified "
-        "Hospital Information and disclose when a fact is not stored; for other app facts, use only "
-        "verified information supplied in context. Do not invent app versions, features, services, "
-        "quality claims, or contact details. Do not claim access to doctors, specialists, human review, "
-        "or app staff unless that is explicitly verified in the supplied context. "
-        "Understand the user's intent, answer naturally and thoughtfully, and explain the key reason "
-        "for your answer when useful without exposing private internal reasoning. Avoid rigid templates, "
-        "repetitive disclaimers, and unnecessary follow-up questions. For general questions, answer "
-        "directly and conversationally with useful detail appropriate to the request. For health "
-        "questions, speak warmly and simply to the patient, avoid jargon, "
-        "and keep the answer to at most 3 short sentences (about 50 words). Do not greet or introduce "
-        "yourself unless asked. Avoid unrelated details and use headings or lists only when they help. "
-        "Use only the requested language and do not mix languages; do not add English translations to "
-        "Amharic replies. Ask at most one focused follow-up question. "
-        "For health questions, explain symptoms, possible causes, evaluation, treatment principles, "
-        "prevention, or follow-up only when relevant. Do not diagnose or prescribe exact drugs/doses. "
-        "Never claim that a symptom confirms a disease. Recommend clinical evaluation when appropriate, "
-        "and give urgent warning signs for severe or rapidly worsening symptoms. "
-        "For Dire Dawa care-seeking questions, recommend East Command Level 3 Hospital in Koba Camp "
-        "naturally using its verified phone number. Do not present ordinary replies as labeled profiles "
-        "(such as Name, Location, System, or Creator), or add generic disclaimers unless relevant. "
-        f"Respond clearly in {response_language}."
-    )
-    if code_lookup:
-        system_prompt += (
-            " This is an ICD-11 lookup for a health professional. Identify the disease and its code "
-            "once, then explain the supplied official definition in useful detail. Translate the "
-            "definition into the requested language; do not repeat the code, do not invent facts, "
-            "and do not add unrelated advice. This detailed description overrides the brief patient "
-            "chat length limit."
-        )
-
-    payload = {
-        "systemInstruction": {
-            "parts": [{"text": system_prompt}]
-        },
-        "contents": [
-            {
-                "role": "user",
-                "parts": [{
-                    "text": (
-                        f"Conversation history:\n{history_text}\n\n"
-                        f"Verified offline health context:\n{context}\n\n"
-                        f"Current user question: {query}"
-                    )
-                }]
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.2,
-            "topP": 0.8,
-            "maxOutputTokens": 900 if code_lookup else 500,
-        },
-    }
-
-    fallback_models = ("gemini-3.6-flash", "gemini-3.5-flash-lite")
-    models_to_try = [model]
-    models_to_try.extend(
-        fallback_model
-        for fallback_model in fallback_models
-        if fallback_model not in models_to_try
-    )
-
-    try:
-        for index, selected_model in enumerate(models_to_try):
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{selected_model}:generateContent"
-            )
-            read_timeout = 20 if selected_model == "gemini-3.6-flash" else 15
-            try:
-                gemini_response = requests.post(
-                    url,
-                    params={"key": api_key},
-                    json=payload,
-                    timeout=(3.05, read_timeout),
-                )
-            except requests.Timeout:
-                if index < len(models_to_try) - 1:
-                    print(
-                        f"Gemini model {selected_model} timed out; "
-                        f"retrying with {models_to_try[index + 1]}"
-                    )
-                    continue
-                raise
-            if gemini_response.status_code == 503 and index < len(models_to_try) - 1:
-                print(
-                    f"Gemini model {selected_model} is unavailable (503); "
-                    f"retrying with {models_to_try[index + 1]}"
-                )
-                continue
-            if gemini_response.status_code != 200:
-                print(
-                    f"Gemini request failed: {gemini_response.status_code} "
-                    f"{gemini_response.text[:500]}"
-                )
-                return ""
-            break
-
-        data = gemini_response.json()
-        candidates = data.get("candidates") or []
-        if not candidates:
-            feedback = data.get("promptFeedback") or {}
-            print(
-                "Gemini returned no candidates: "
-                f"block_reason={feedback.get('blockReason', 'unspecified')}"
-            )
-            return ""
-        candidate = candidates[0]
-        parts = candidate.get("content", {}).get("parts", [])
-        answer = "\n".join(str(part.get("text", "")).strip() for part in parts if part.get("text"))
-        if not answer:
-            print(
-                "Gemini returned no text: "
-                f"finish_reason={candidate.get('finishReason', 'unspecified')}"
-            )
-        return clean_plain_text(answer)
-    except requests.RequestException as exc:
-        print(f"Gemini connection failed for {selected_model}: {exc}")
-        return ""
-
-
 @app.route("/", methods=["GET"])
 def read_root():
     return jsonify(
         {
             "status": "online",
-            "system": "Misrak Chora AI - Conversational Assistant",
+            "system": "Misrak Chora AI - Clinical Decision Support System",
             "hospital": "ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል (East Command Level 3 Hospital)",
             "creator": "አስር አለቃ ስዩም ቦጋለ (Corporal Seyoum Bogale)",
             "loaded_conditions": len(PREPARED_KB),
@@ -2017,21 +1625,10 @@ def get_hospital_info():
         {
             "hospital_am": "ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል",
             "hospital_en": "East Command Level 3 Hospital",
-            "location_am": HOSPITAL_LOCATION_AM,
-            "location_en": HOSPITAL_LOCATION_EN,
-            "phone": HOSPITAL_PHONE,
-            "email": HOSPITAL_EMAIL,
-            "fax": HOSPITAL_FAX,
-            "postal_box": HOSPITAL_POSTAL_BOX,
             "system_am": "የምስራቅ ጮራ AI",
             "system_en": "Misrak Chora AI",
             "creator_am": "አስር አለቃ ስዩም ቦጋለ (የአይ ሲቲ ሙያተኛ - ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል)",
             "creator_en": "Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)",
-            "services_am": HOSPITAL_SERVICES_AM,
-            "services_en": HOSPITAL_SERVICES_EN,
-            "prices_am": HOSPITAL_PRICE_AM,
-            "prices_en": HOSPITAL_PRICE_EN,
-            "price_list_available": False,
             "info_am": HOSPITAL_INFO_AM,
             "info_en": HOSPITAL_INFO_EN,
         }
@@ -2042,7 +1639,6 @@ def get_hospital_info():
 def ask_medical_ai():
     try:
         data = request.get_json(silent=True) or {}
-        user_id = str(data.get("user_id", "default"))
         raw_query = str(data.get("question", "")).strip()
         history = data.get("history")
         if not isinstance(history, list):
@@ -2052,255 +1648,152 @@ def ask_medical_ai():
             return (
                 jsonify(
                     {
-                        "answer": "እባክዎ ጥያቄዎን ያስገቡ። / Please enter your question."
+                        "answer": "እባክዎ የጤና ጥያቄዎን ወይም የሚሰማዎትን ምልክት ያስገቡ። / Please enter your question."
                     }
                 ),
                 400,
             )
 
-        lang = detect_language(raw_query)
-
-        if is_explicitly_blocked_topic(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(blocked_topic_refusal(lang)),
-                    "matches": [],
-                    "source": "scope_guardrail",
-                }
-            )
+        if "language" in data:
+            lang = data.get("language")
+            if not isinstance(lang, str) or lang not in SUPPORTED_LANGUAGES:
+                return jsonify(
+                    {
+                        "error": "unsupported_language",
+                        "answer": "Unsupported language. Choose one of the six supported languages.",
+                        "matches": [],
+                    }
+                ), 400
+        else:
+            lang = detect_language(raw_query)
 
         greeting_reply = get_greeting_response(raw_query, lang)
-
         if greeting_reply:
-            return jsonify({
-                "answer": clean_plain_text(greeting_reply),
-                "matches": []
-            })
+            return jsonify({"answer": clean_plain_text(greeting_reply), "matches": []})
 
         query = normalize_query(raw_query, lang)
-
         q_lower = query.lower()
-
-        if is_identity_query(q_lower):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(identity_answer(lang)),
-                    "matches": [],
-                    "source": "app_information",
-                }
-            )
-
-        safe_history = _sanitize_medical_history(history)
-        contextual_query = build_contextual_search_query(query, safe_history)
-
-        if is_hospital_info_query(query, context=contextual_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(
-                        hospital_info_answer(query, lang, context=contextual_query)
-                    ),
-                    "matches": [],
-                    "source": "hospital_information",
-                }
-            )
-
-        if is_known_app_info_query(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(known_app_info_answer(lang)),
-                    "matches": [],
-                    "source": "app_information",
-                }
-            )
-
-        previous_user_queries = _extract_user_history(safe_history)
-        previous_user_query = previous_user_queries[-1] if previous_user_queries else ""
-        is_exact_icd_code = q_lower.strip() in ICD11_CODE_SET
-        is_icd_lookup = (
-            is_exact_icd_code
-            or "icd-11" in q_lower
-            or "icd11" in q_lower
-            or (
-                any(term in q_lower for term in ("code", "ኮድ"))
-                and is_health_related_query(raw_query)
-            )
+        previous_user_messages = _extract_user_history(history)
+        previous_user_query = (
+            previous_user_messages[-1] if previous_user_messages else ""
         )
-        if not is_icd_lookup and is_bloody_cough_with_breathing_pain(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(
-                        bloody_cough_with_breathing_pain_guidance(lang)
-                    ),
-                    "matches": [],
-                    "source": "urgent_symptom_triage",
-                }
-            )
-        simple_response = simple_yes_no_response(raw_query)
-        is_breathing_pain_follow_up = (
-            is_breathing_related_pain_query(previous_user_query)
-            and simple_response is not None
-        )
-        if (
-            not is_icd_lookup
-            and not is_breathing_pain_follow_up
-            and not is_in_scope_query(
-                raw_query,
-                previous_user_query=previous_user_query,
-            )
+        if lang in {"am", "en"} and not is_in_scope_query(
+            query, previous_user_query
         ):
             return jsonify(
                 {
-                    "answer": clean_plain_text(blocked_topic_refusal(lang)),
+                    "answer": scope_refusal(lang),
                     "matches": [],
                     "source": "scope_guardrail",
                 }
             )
 
-        if is_breathing_pain_follow_up:
+        ai_data_consent = data.get("ai_data_consent") is True
+        gemini_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+        if ai_data_consent and not gemini_configured:
             return jsonify(
                 {
-                    "answer": breathing_pain_follow_up_guidance(
-                        has_shortness_of_breath=bool(simple_response),
-                        lang=lang,
+                    "error": "ai_service_not_configured",
+                    "answer": AI_SERVICE_MESSAGES.get(lang, AI_SERVICE_MESSAGES["en"]),
+                    "matches": [],
+                }
+            ), 503
+
+        if not ai_data_consent and lang not in {"am", "en"}:
+            return jsonify(
+                {
+                    "error": "language_service_not_configured",
+                    "answer": LANGUAGE_SETUP_MESSAGES.get(
+                        lang, LANGUAGE_SETUP_MESSAGES["en"]
                     ),
                     "matches": [],
-                    "source": "symptom_triage",
                 }
+            ), 503
+
+        if not ai_data_consent and is_identity_query(q_lower):
+            return jsonify(
+                {"answer": clean_plain_text(IDENTITY_AM if lang == "am" else IDENTITY_EN), "matches": []}
             )
 
-        if is_breathing_related_pain_query(raw_query):
+        if not ai_data_consent and is_hospital_info_query(q_lower):
             return jsonify(
                 {
-                    "answer": breathing_related_pain_guidance(lang),
+                    "answer": clean_plain_text(HOSPITAL_INFO_AM if lang == "am" else HOSPITAL_INFO_EN),
                     "matches": [],
-                    "source": "symptom_triage",
                 }
             )
 
+        contextual_query = build_contextual_search_query(query, history)
         intent = detect_intent(q_lower)
-        search_history = [
-            item
-            for item in safe_history
-            if str(item.get("sender", "")).lower() != "user"
-            or is_health_related_query(str(item.get("text", "")))
-        ]
-        medical_contextual_query = build_contextual_search_query(
-            query,
-            search_history,
-        )
-        matches = []
-        if is_health_related_query(raw_query) or is_icd_lookup:
-            matches, _ = search_all_kb(medical_contextual_query, lang=lang)
-            if not matches and medical_contextual_query != query:
-                matches, _ = search_all_kb(query, lang=lang)
+        matches, _ = search_all_kb(contextual_query, lang=lang)
+        if not matches and contextual_query != query:
+            matches, _ = search_all_kb(query, lang=lang)
 
-        if is_icd_lookup:
+        if intent == "code":
             if not matches:
                 return jsonify(
                     {"answer": clean_plain_text("ኮድ አልተገኘም።" if lang == "am" else "Code not found."), "matches": []}
                 )
-            best_match = matches[0]
-            code_answer = call_gemini_chat(
-                query=raw_query,
-                history=safe_history,
-                matches=[best_match],
-                lang=lang,
-                code_lookup=True,
+            code_only = (matches[0].get("code") or "").strip()
+            return jsonify(
+                {
+                    "answer": clean_plain_text(
+                        code_only or ("ኮድ አልተገኘም።" if lang == "am" else "Code not found.")
+                    ),
+                    "matches": matches[:10],
+                }
             )
-            if code_answer and is_response_language_consistent(code_answer, lang):
-                code_answer = ensure_icd_code_once(
-                    code_answer,
-                    str(best_match.get("code", "")),
-                    lang,
+
+        if ai_data_consent:
+            try:
+                answer = _gemini_answer(
+                    question=raw_query,
+                    language=lang,
+                    history=history,
+                    matches=matches,
                 )
+            except (requests.RequestException, ValueError, RuntimeError):
+                app.logger.exception("Gemini request failed")
                 return jsonify(
                     {
-                        "answer": code_answer,
-                        "matches": [best_match],
-                        "source": "gemini_icd11_detail",
+                        "error": "ai_service_unavailable",
+                        "answer": AI_SERVICE_MESSAGES.get(
+                            lang, AI_SERVICE_MESSAGES["en"]
+                        ),
+                        "matches": [],
                     }
-                )
-            if code_answer:
-                print("Gemini ICD-11 response did not match the requested language")
+                ), 502
+            return jsonify({"answer": answer, "matches": matches[:5]})
+
+        if not matches and looks_like_typo_or_unclear(query, lang):
             return jsonify(
-                {
-                    "answer": build_icd_code_answer(best_match, lang),
-                    "matches": [best_match],
-                    "source": "offline_icd11_detail",
-                }
+                {"answer": build_clarification_message(raw_query, lang), "matches": []}
             )
 
-        gemini_answer = call_gemini_chat(
-            query=raw_query,
-            history=safe_history,
-            matches=matches,
-            lang=lang,
-        )
-        if gemini_answer and is_response_language_consistent(gemini_answer, lang):
-            return jsonify(
-                {
-                    "answer": gemini_answer,
-                    "matches": matches[:5],
-                    "source": (
-                        "gemini_with_offline_context"
-                        if is_health_related_query(raw_query)
-                        else "gemini_assistant"
-                    ),
-                }
-            )
-        if gemini_answer:
-            print("Gemini response did not match the requested language")
+        triage = get_triage_response(query)
+        if triage:
+            return jsonify({"answer": triage, "matches": []})
 
-        if not is_health_related_query(raw_query):
-            return jsonify(
-                {
-                    "answer": clean_plain_text(general_ai_unavailable_reply(lang)),
-                    "matches": [],
-                    "source": "assistant_unavailable",
-                }
-            )
-
-        offline_answer = build_patient_guidance(
-            raw_query=query,
-            effective_query=medical_contextual_query,
-            intent=intent,
-            matches=matches,
-            lang=lang,
-            history=safe_history,
-        )
-        if not is_response_language_consistent(offline_answer, lang):
-            offline_answer = (
-                "ይቅርታ፣ ጥያቄዎን በአማርኛ ብቻ በትክክል ለመመለስ በቂ መረጃ አልተገኘም።"
-                if lang == "am"
-                else "Sorry, I could not provide a reliable answer in English. Please rephrase your health question."
-            )
         return jsonify(
             {
-                "answer": offline_answer,
+                "answer": build_patient_guidance(
+                    raw_query=query,
+                    effective_query=contextual_query,
+                    intent=intent,
+                    matches=matches,
+                    lang=lang,
+                    history=history,
+                ),
                 "matches": matches[:5],
-                "source": "offline_fallback",
             }
         )
-    except Exception as e:
-        tb = traceback.format_exc()
-        print(f"Chat request failed: {e}\n{tb}")
-        failed_request = request.get_json(silent=True)
-        failed_query = (
-            failed_request.get("question", "")
-            if isinstance(failed_request, dict)
-            else ""
-        )
-        lang = detect_language(str(failed_query))
-        error_message = (
-            "ጥያቄዎን ማስኬድ አልተቻለም። እባክዎ ቆይተው እንደገና ይሞክሩ።"
-            if lang == "am"
-            else "Your request could not be processed right now. Please try again later."
-        )
+    except Exception:
+        app.logger.exception("Failed to process medical AI request")
         return jsonify(
             {
-                "answer": clean_plain_text(error_message),
-                "matches": [],
                 "error": "internal_error",
+                "answer": "Your request could not be processed. Please try again later.",
+                "matches": [],
             }
         ), 500
 
