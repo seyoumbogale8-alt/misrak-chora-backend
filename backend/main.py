@@ -5,14 +5,15 @@ import sys
 import requests
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from guardrails import is_in_scope_query, scope_refusal
-from doctor_consultations import doctor_consultations
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
 for _p in (ROOT_DIR, BACKEND_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+from guardrails import is_in_scope_query, scope_refusal
+from doctor_consultations import doctor_consultations
 
 try:
     from icd11_kb import ICD11_KB
