@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class IctAdminProfileScreen extends StatefulWidget {
@@ -23,6 +24,12 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
   bool get _hasPasswordProvider =>
       FirebaseAuth.instance.currentUser?.providerData.any(
         (provider) => provider.providerId == 'password',
+      ) ??
+      false;
+
+  bool get _hasGoogleProvider =>
+      FirebaseAuth.instance.currentUser?.providerData.any(
+        (provider) => provider.providerId == 'google.com',
       ) ??
       false;
 
@@ -80,14 +87,8 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
     }
 
     await _run(() async {
+      await _reauthenticate(user);
       if (_hasPasswordProvider) {
-        final currentPassword = _currentPassword.text;
-        if (currentPassword.isEmpty) {
-          throw _ProfileActionException(_text('currentPasswordRequired'));
-        }
-        await user.reauthenticateWithCredential(
-          EmailAuthProvider.credential(email: email, password: currentPassword),
-        );
         await user.updatePassword(password);
       } else {
         await user.linkWithCredential(
@@ -112,10 +113,6 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
       _showError(_text('noAccount'));
       return;
     }
-    if (!_hasPasswordProvider) {
-      _showError(_text('setPasswordFirst'));
-      return;
-    }
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(requestedEmail)) {
       _showError(_text('invalidEmail'));
       return;
@@ -124,20 +121,36 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
       _showError(_text('sameEmail'));
       return;
     }
-    final currentPassword = _currentPassword.text;
-    if (currentPassword.isEmpty) {
-      _showError(_text('currentPasswordRequired'));
-      return;
-    }
-
     await _run(() async {
-      await user.reauthenticateWithCredential(
-        EmailAuthProvider.credential(email: email, password: currentPassword),
-      );
+      await _reauthenticate(user);
       await user.verifyBeforeUpdateEmail(requestedEmail);
       _currentPassword.clear();
       _message = _text('emailVerificationSent');
     });
+  }
+
+  Future<void> _reauthenticate(User user) async {
+    final hasGoogle = user.providerData.any(
+      (provider) => provider.providerId == 'google.com',
+    );
+    if (hasGoogle) {
+      final provider = GoogleAuthProvider();
+      if (kIsWeb) {
+        await user.reauthenticateWithPopup(provider);
+      } else {
+        await user.reauthenticateWithProvider(provider);
+      }
+      return;
+    }
+
+    final email = user.email;
+    final currentPassword = _currentPassword.text;
+    if (!_hasPasswordProvider || email == null || currentPassword.isEmpty) {
+      throw _ProfileActionException(_text('currentPasswordRequired'));
+    }
+    await user.reauthenticateWithCredential(
+      EmailAuthProvider.credential(email: email, password: currentPassword),
+    );
   }
 
   Future<void> _sendPasswordReset() async {
@@ -180,6 +193,8 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
 
   String _authError(String code) => switch (code) {
     'wrong-password' || 'invalid-credential' => _text('wrongCurrentPassword'),
+    'user-mismatch' => _text('wrongGoogleAccount'),
+    'popup-closed-by-user' => _text('googleAuthCancelled'),
     'email-already-in-use' => _text('emailInUse'),
     'invalid-email' => _text('invalidEmail'),
     'requires-recent-login' => _text('signInAgain'),
@@ -193,6 +208,7 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
     final hasPassword = _hasPasswordProvider;
+    final hasGoogle = _hasGoogleProvider;
     if (user == null) {
       return Scaffold(
         appBar: AppBar(title: Text(_text('title'))),
@@ -234,7 +250,7 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
           _section(
             title: _text('passwordSection'),
             children: [
-              if (hasPassword) ...[
+              if (hasPassword && !hasGoogle) ...[
                 TextField(
                   controller: _currentPassword,
                   obscureText: true,
@@ -244,7 +260,11 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
                 ),
                 const SizedBox(height: 8),
               ] else ...[
-                Text(_text('passwordNotSet')),
+                Text(
+                  hasGoogle
+                      ? _text('googleConfirmNote')
+                      : _text('noReauthProvider'),
+                ),
                 const SizedBox(height: 8),
               ],
               TextField(
@@ -263,7 +283,9 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
               Align(
                 alignment: Alignment.centerRight,
                 child: FilledButton(
-                  onPressed: _busy ? null : _savePassword,
+                  onPressed: _busy || (!hasGoogle && !hasPassword)
+                      ? null
+                      : _savePassword,
                   child: Text(
                     hasPassword
                         ? _text('changePassword')
@@ -291,11 +313,18 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
                 decoration: InputDecoration(labelText: _text('newEmail')),
               ),
               const SizedBox(height: 8),
-              if (!hasPassword) Text(_text('setPasswordFirst')),
+              if (hasGoogle)
+                Text(_text('googleConfirmNote'))
+              else if (hasPassword)
+                Text(_text('currentPasswordForEmail'))
+              else
+                Text(_text('noReauthProvider')),
               Align(
                 alignment: Alignment.centerRight,
                 child: FilledButton.tonal(
-                  onPressed: _busy || !hasPassword ? null : _requestEmailChange,
+                  onPressed: _busy || (!hasGoogle && !hasPassword)
+                      ? null
+                      : _requestEmailChange,
                   child: Text(_text('changeEmail')),
                 ),
               ),
@@ -378,6 +407,13 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
         'Enable Email/Password in Firebase Authentication first.',
     'passwordAlreadySet': 'This account already has an email/password login.',
     'noAccount': 'No signed-in ICT account was found.',
+    'googleConfirmNote': 'Use the linked Google account when prompted. The old password is not needed.',
+    'currentPasswordForEmail':
+        'Enter your current password above to confirm the email change.',
+    'noReauthProvider':
+        'No Google or Email/Password sign-in is linked to this account.',
+    'wrongGoogleAccount': 'Choose the Google account linked to this ICT login.',
+    'googleAuthCancelled': 'Google verification was cancelled; try again.',
     'actionFailed': 'Could not complete the profile change. Try again.',
   };
 
@@ -389,6 +425,12 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
     'displayName': 'የሚታይ ስም',
     'saveProfile': 'መገለጫ አስቀምጥ',
     'passwordSection': 'የይለፍ ቃል',
+    'googleConfirmNote': 'ከተጠየቀ ከዚህ ICT account ጋር የተገናኘውን Google account ምረጥ፤ የቆየ password አያስፈልግም።',
+    'currentPasswordForEmail': 'Email ለመቀየር ከላይ የአሁኑን password አስገባ።',
+    'noReauthProvider':
+        'Google ወይም Email/Password መግቢያ ከዚህ account ጋር አልተገናኘም።',
+    'wrongGoogleAccount': 'ከዚህ ICT account ጋር የተገናኘውን Google account ምረጥ።',
+    'googleAuthCancelled': 'የGoogle ማረጋገጫው ተቋርጧል፤ እንደገና ሞክር።',
     'passwordNotSet': 'Email/password ገና አልተገናኘም። ለዚህው ICT መለያ ይፍጠር።',
     'currentPassword': 'የአሁኑ የይለፍ ቃል',
     'newPassword': 'አዲስ password (12-128 ቁምፊ)',

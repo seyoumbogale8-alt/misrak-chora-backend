@@ -136,8 +136,10 @@ existing Google account** on that page once; this verifies the UID with the
 backend and links Email/Password to the same Firebase account. Thereafter use
 email/password. Once signed in, **ICT account profile and password** lets the
 administrator update the display name, add/change a password, or request an
-email change. Email changes take effect after verification; the UID remains
-the same, so `ICT_ADMIN_UID` does not need updating. If the backend reports
+email change. If Google is linked, sensitive changes reauthenticate with that
+Google account instead of requiring the old password. Email changes take
+effect after verification; the UID remains the same, so `ICT_ADMIN_UID` does
+not need updating. If the backend reports
 that `ICT_ADMIN_UID` is not configured, copy the UID shown there into the
 backend host's environment settings and redeploy the backend. Never place
 service account credentials in Flutter code or commit them. Grant the backend
