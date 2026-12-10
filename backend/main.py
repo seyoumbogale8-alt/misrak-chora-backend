@@ -13,6 +13,18 @@ for _p in (ROOT_DIR, BACKEND_DIR):
         sys.path.insert(0, _p)
 
 from guardrails import is_in_scope_query, scope_refusal
+from hospital_info import (
+    HOSPITAL_EMAIL,
+    HOSPITAL_FAX,
+    HOSPITAL_INFO_AM,
+    HOSPITAL_INFO_EN,
+    HOSPITAL_LOCATION_AM,
+    HOSPITAL_LOCATION_EN,
+    HOSPITAL_POSTAL_BOX,
+    HOSPITAL_PHONE,
+    hospital_info_answer,
+    is_hospital_info_query,
+)
 from doctor_consultations import doctor_consultations
 
 try:
@@ -154,23 +166,6 @@ IDENTITY_AM = (
 IDENTITY_EN = (
     "I am Misrak Chora AI, your AI assistant at East Command Level 3 Hospital. "
     "I was created by Corporal Seyoum Bogale, an ICT specialist at East Command Level 3 Hospital."
-)
-
-HOSPITAL_INFO_AM = (
-    "የምስራቅ ዕዝ ደረጃ 3 ሆስፒታል መረጃ፦\n"
-    "- ስም፦ ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል\n"
-    "- የስርዓቱ ስም፦ የምስራቅ ጮራ AI (ክሊኒካል ድጋፍ እና የጤና መረጃ ስርዓት)\n"
-    "- ፈጣሪ፦ አስር አለቃ ስዩም ቦጋለ (የአይ ሲቲ ሙያተኛ - ምስራቅ ዕዝ ደረጃ 3 ሆስፒታል)\n"
-    "- አገልግሎት፦ የተለያዩ የጤና ሁኔታዎችንና የሕክምና ምድቦችን ክሊኒካል መረጃ እንዲሁም የሆስፒታል አጠቃላይ መረጃ ማቅረብ።\n"
-    "- ማሳሰቢያ፦ ከባድ ወይም አጣዳፊ የጤና ምልክት ሲታይ ሳይዘገዩ በቀጥታ ወደ ሆስፒታል ወይም ወደ ሕክምና ባለሙያ መቅረብ ይመከራል።"
-)
-
-HOSPITAL_INFO_EN = (
-    "East Command Level 3 Hospital Information:\n"
-    "- System: Misrak Chora AI (Clinical Decision Support & Health Information System)\n"
-    "- Creator: Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)\n"
-    "- Purpose: Provides clinical guidance and health information as well as hospital details.\n"
-    "- Note: For urgent or severe symptoms, please seek immediate in-person medical evaluation at the hospital."
 )
 
 GREETING_AM = (
@@ -957,20 +952,6 @@ def is_identity_query(q_lower: str) -> bool:
     return any(p in q_lower for p in am_patterns + en_patterns)
 
 
-def is_hospital_info_query(q_lower: str) -> bool:
-    hospital_keys = [
-        "ሆስፒታል",
-        "ምስራቅ ዕዝ",
-        "ምስራቅ እዝ",
-        "ደረጃ 3",
-        "ደረጃ ሶስት",
-        "hospital",
-        "east command",
-        "level 3",
-    ]
-    return any(k in q_lower for k in hospital_keys)
-
-
 def find_direct_disease_guide(query: str):
     q_l = (query or "").lower()
     if "ቂጥኝ" in q_l or "syphilis" in q_l:
@@ -1632,6 +1613,12 @@ def get_hospital_info():
             "creator_en": "Corporal Seyoum Bogale (ICT Specialist, East Command Level 3 Hospital)",
             "info_am": HOSPITAL_INFO_AM,
             "info_en": HOSPITAL_INFO_EN,
+            "location_am": HOSPITAL_LOCATION_AM,
+            "location_en": HOSPITAL_LOCATION_EN,
+            "phone": HOSPITAL_PHONE,
+            "email": HOSPITAL_EMAIL,
+            "fax": HOSPITAL_FAX,
+            "postal_box": HOSPITAL_POSTAL_BOX,
         }
     )
 
@@ -1678,8 +1665,10 @@ def ask_medical_ai():
         previous_user_query = (
             previous_user_messages[-1] if previous_user_messages else ""
         )
-        if lang in {"am", "en"} and not is_in_scope_query(
-            query, previous_user_query
+        if (
+            lang in {"am", "en"}
+            and not is_hospital_info_query(q_lower)
+            and not is_in_scope_query(query, previous_user_query)
         ):
             return jsonify(
                 {
@@ -1711,17 +1700,19 @@ def ask_medical_ai():
                 }
             ), 503
 
-        if not ai_data_consent and is_identity_query(q_lower):
-            return jsonify(
-                {"answer": clean_plain_text(IDENTITY_AM if lang == "am" else IDENTITY_EN), "matches": []}
-            )
-
         if not ai_data_consent and is_hospital_info_query(q_lower):
             return jsonify(
                 {
-                    "answer": clean_plain_text(HOSPITAL_INFO_AM if lang == "am" else HOSPITAL_INFO_EN),
+                    "answer": clean_plain_text(
+                        hospital_info_answer(q_lower, lang)
+                    ),
                     "matches": [],
                 }
+            )
+
+        if not ai_data_consent and is_identity_query(q_lower):
+            return jsonify(
+                {"answer": clean_plain_text(IDENTITY_AM if lang == "am" else IDENTITY_EN), "matches": []}
             )
 
         contextual_query = build_contextual_search_query(query, history)

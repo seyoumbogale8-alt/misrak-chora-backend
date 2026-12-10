@@ -30,13 +30,14 @@ key, online answers remain limited to the existing Amharic and English
 responses; the other selected languages are reported as unavailable instead
 of being silently answered in the wrong language.
 
-## Google sign-in and consultation requests
+## Public patient experience and consultation requests
 
 Enable Google as a Firebase Authentication provider and configure the OAuth
-client for each deployed platform. Also enable Email/Password authentication
-for doctor accounts. The consultation screen creates a Firebase account on
-first Google sign-in and submits an eligibility or payment reference for staff
-review.
+client for each deployed platform. The patient app is available without signing
+in for health information and hospital locations. Sign-in is requested only
+when a patient opens online consultation; the consultation screen creates a
+Firebase account on first Google sign-in and submits an eligibility or payment
+reference for staff review.
 
 Patient eligibility requests remain pending until authorized hospital staff
 verify the payment reference or membership card. An approved request is
@@ -59,6 +60,68 @@ a secure channel. The first login requires the doctor to change that password.
 Usernames are mapped to internal Firebase Auth email aliases and are not
 contact email addresses.
 
+Open the dedicated `/doctor` route to sign in as a doctor. Open `/ict-admin`
+for ICT administration of doctors, departments, locations, and pending
+eligibility requests. New doctors receive the `doctor: true` custom claim and
+an active `/doctors/{uid}` profile. Existing active doctor profiles can have
+their claim repaired from the doctor list. Department creation and updates
+require both `location_en` and `location_am`; the admin page also flags records
+where either value is missing.
+
+To grant hospital staff access, the person must first sign in to the app with
+their Google account so the Firebase Auth user exists. In ICT administration,
+open **Manage hospital staff access**, enter that account's email, and grant
+the staff claim. The user must sign out and back in to refresh their ID token.
+Staff can then use **Hospital staff request review** to approve or reject
+pending patient requests. ICT can review requests directly in the admin page
+as well. The review endpoint only changes pending requests and records the
+reviewer UID and review timestamp.
+
+## Isolated hospital-unit portals
+
+Each account may have only one operational unit claim: `doctor`, `card_room`,
+`pharmacy`, `lab`, `radiology`, or `finance`. The separate `staff` claim permits
+eligibility-request review only. The ICT administrator is identified by
+`ICT_ADMIN_UID`; the backend installs an `ict_admin` claim when the account
+first loads `/api/session`. ICT administration does not grant unit-data access.
+
+The public patient experience does not display provider portal links. Open or
+bookmark the provider's dedicated route on each hospital workstation. The
+routes are `/doctor` and `/doctor-login`,
+`/card-room`, `/pharmacy`, `/laboratory`, `/radiology`, `/finance`,
+`/staff-review`, and `/ict-admin`. The app checks `/api/session` before opening
+a portal and sends conflicting or mismatched roles to an access-denied screen.
+Backend endpoints and Firestore rules independently enforce the same access
+boundaries; a frontend route is not an authorization boundary by itself.
+
+Provider accounts sign in with email/password; Google sign-in is not offered
+for unit logins. In the ICT administration page, **Manage unit roles** creates
+an Email/Password account for a new unit email, or sets/resets the password on
+an existing Firebase account, and assigns Card Room, Pharmacy, Laboratory,
+Radiology, or Finance access. Passwords must be 12-128 characters. Share
+temporary passwords through a secure channel. A role change replaces the
+account's existing operational unit role; the user must refresh their ID token
+(signing out and back in is the simplest way). Doctor accounts are created and
+managed separately by the doctor tools. Only `staff` and `card_room` can review eligibility requests.
+Private-patient requests cannot be approved until Finance marks their payment
+reference verified.
+
+Doctors create and assign medication, laboratory, and imaging orders from an
+assigned consultation. Unit collections contain an opaque patient code and
+only the fields needed by that unit; the patient/consultation mapping is kept
+in a separate doctor-only collection. Pharmacy may update dispensing status,
+Laboratory may record results, and Radiology may record reports, only on orders
+assigned to that user. Finance receives only a private-patient request ID
+(needed for the review action), payment reference, payment status, and
+Finance-entered verified amount; it receives no patient identity or clinical
+fields.
+
+Hospital location and contact details are returned by `/api/hospital-info`.
+The app's Hospital Information view uses that endpoint, while the Departments
+view reads public department names and locations from Firestore. Department
+documents are public information; all department writes remain restricted to
+the ICT-authorized backend routes.
+
 The backend must be deployed with Firebase Admin SDK credentials and these
 environment variables:
 
@@ -67,12 +130,15 @@ environment variables:
   JSON, or Application Default Credentials configured on the backend host
 - `ICT_ADMIN_UID` set to the Firebase Auth UID of the single ICT administrator
 
-The ICT administrator signs in with Google in the doctor administration page.
-If the backend reports that `ICT_ADMIN_UID` is not configured, copy the UID
-shown there into the backend host's environment settings and redeploy the
-backend. Never place service account credentials in Flutter code or commit
-them. Grant the backend service account only the Firebase Auth and Firestore
-permissions it needs.
+The ICT administrator signs in with email/password at `/ict-admin`. If the
+existing ICT administrator account is Google-only, use **Set password using
+existing Google account** on that page once; this verifies the UID with the
+backend and links Email/Password to the same Firebase account. Thereafter use
+email/password. If the backend reports that `ICT_ADMIN_UID` is not configured,
+copy the UID shown there into the backend host's environment settings and
+redeploy the backend. Never place service account credentials in Flutter code
+or commit them. Grant the backend service account only the Firebase Auth and
+Firestore permissions it needs.
 
 When a doctor leaves, deactivate the account in the ICT page rather than
 deleting its medical history. The backend disables sign-in, revokes refresh
@@ -87,7 +153,13 @@ backend runs locally. The default Flutter API URL points to the deployed
 backend, which must be updated before these new endpoints can be used there.
 
 Deploy the Firestore rules with `firebase deploy --only firestore:rules`.
-Only authenticated users can create and read their own eligibility requests;
-consultation records and messages are limited to the patient and assigned,
-active doctor. The application does not implement a payment-provider API or
-audio/video calls.
+Eligibility requests are readable by their owner and authorized reviewers;
+consultations and messages are limited to the patient and assigned, active
+doctor. Unit orders are restricted to their assigned account and sanitized
+unit-specific fields. The application does not implement a payment-provider
+API or audio/video calls.
+
+After updating the app or backend, deploy the latest backend source to Render,
+then rebuild/redeploy the Flutter client. The Firestore rule change makes
+department metadata readable so the app can query all departments and filter
+inactive ones client-side; no client can write department records.

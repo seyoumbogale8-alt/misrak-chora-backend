@@ -10,6 +10,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   http: ^1.2.0
   shared_preferences: ^2.3.3
@@ -19,6 +21,7 @@ dependencies:
   firebase_app_check: ^0.5.1
   google_generative_ai: ^0.4.7
   url_launcher: ^6.3.3
+  google_sign_in: 6.2.2
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +50,7 @@ flutter:
     - assets/Smoking-Related Diseases.png
     - assets/Alcohol-Related Diseases.png
     - assets/STI.png
+    - assets/hiv_aids.png
     - assets/Resparatory.png
 
 flutter_launcher_icons:

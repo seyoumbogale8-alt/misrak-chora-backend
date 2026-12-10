@@ -1,13 +1,10 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'web_chat_screen.dart';
 import 'hospital_info_screen.dart';
 import 'departments_screen.dart';
 
 class HomeScreen extends StatelessWidget {
-  final User user;
-
-  const HomeScreen({super.key, required this.user});
+  const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +22,7 @@ class HomeScreen extends StatelessWidget {
                   context,
                   MaterialPageRoute(
                     builder: (context) =>
-                        WebChatScreen(user: user),
+                        const WebChatScreen(),
                   ),
                 );
               },

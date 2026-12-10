@@ -1,6 +1,9 @@
 import json
+import math
 import os
 import re
+import secrets
+import uuid
 
 import firebase_admin
 from firebase_admin import auth, credentials, exceptions, firestore
@@ -10,8 +13,59 @@ from google.auth.exceptions import DefaultCredentialsError
 
 doctor_consultations = Blueprint("doctor_consultations", __name__)
 _USERNAME_PATTERN = re.compile(r"^[a-z][a-z0-9._-]{2,31}$")
+_DEPARTMENT_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 _DOCTOR_EMAIL_DOMAIN = "doctors.misrakchora.invalid"
 _OPEN_STATUSES = {"open", "in_progress", "appointment_requested", "scheduled"}
+_UNIT_ROLES = {"card_room", "pharmacy", "lab", "radiology", "finance"}
+_ALL_UNIT_ROLES = _UNIT_ROLES | {"doctor"}
+_ORDER_UNITS = {"pharmacy", "lab", "radiology"}
+_UNIT_ORDER_FIELDS = {
+    "pharmacy": {
+        "orderId",
+        "assignedUid",
+        "patientCode",
+        "medicine",
+        "dose",
+        "frequency",
+        "quantity",
+        "instructions",
+        "status",
+        "createdAt",
+        "updatedAt",
+    },
+    "lab": {
+        "orderId",
+        "assignedUid",
+        "patientCode",
+        "testName",
+        "specimen",
+        "priority",
+        "result",
+        "status",
+        "createdAt",
+        "updatedAt",
+    },
+    "radiology": {
+        "orderId",
+        "assignedUid",
+        "patientCode",
+        "modality",
+        "bodySite",
+        "priority",
+        "report",
+        "status",
+        "createdAt",
+        "updatedAt",
+    },
+}
+_DEPARTMENT_FIELDS = (
+    "name_en",
+    "name_am",
+    "description_en",
+    "description_am",
+    "location_en",
+    "location_am",
+)
 
 
 def _doctor_available(data):
@@ -108,6 +162,861 @@ def _approved_patient(db, uid):
     return any(document.to_dict().get("status") == "approved" for document in requests)
 
 
+def _has_only_unit_role(claims, role):
+    return (
+        role in _ALL_UNIT_ROLES
+        and claims.get(role) is True
+        and sum(claims.get(candidate) is True for candidate in _ALL_UNIT_ROLES) == 1
+    )
+
+
+def _is_patient_account(claims):
+    return (
+        claims.get("staff") is not True
+        and claims.get("ict_admin") is not True
+        and not any(claims.get(role) is True for role in _ALL_UNIT_ROLES)
+    )
+
+
+def _doctor_profile(db, uid):
+    profile = db.collection("doctors").document(uid).get()
+    return profile if profile.exists and profile.to_dict().get("active") is True else None
+
+
+def _doctor_request_error(claims, db):
+    uid = claims.get("uid")
+    if not _has_only_unit_role(claims, "doctor") or not _doctor_profile(db, uid):
+        return jsonify({"error": "doctor_account_required"}), 403
+    return None
+
+
+def _unit_order_collection(unit):
+    return {
+        "pharmacy": "pharmacy_orders",
+        "lab": "lab_orders",
+        "radiology": "radiology_orders",
+    }[unit]
+
+
+def _unit_order_values(unit, details):
+    if not isinstance(details, dict):
+        return None
+    if unit == "pharmacy":
+        allowed = {"medicine", "dose", "frequency", "quantity", "instructions"}
+        if set(details) - allowed:
+            return None
+        text_fields = {
+            "medicine": (120, True),
+            "dose": (120, True),
+            "frequency": (120, True),
+            "instructions": (1000, False),
+        }
+        values = {}
+        for field, (limit, required) in text_fields.items():
+            value = details.get(field, "")
+            if not isinstance(value, str) or len(value.strip()) > limit:
+                return None
+            value = value.strip()
+            if required and not value:
+                return None
+            values[field] = value
+        quantity = details.get("quantity")
+        if (
+            isinstance(quantity, bool)
+            or not isinstance(quantity, int)
+            or not 1 <= quantity <= 10000
+        ):
+            return None
+        values["quantity"] = quantity
+        return values
+
+    if unit == "lab":
+        allowed = {"testName", "specimen", "priority"}
+        if set(details) - allowed:
+            return None
+        test_name = details.get("testName")
+        specimen = details.get("specimen", "")
+        priority = details.get("priority", "routine")
+        if (
+            not isinstance(test_name, str)
+            or not test_name.strip()
+            or len(test_name.strip()) > 160
+            or not isinstance(specimen, str)
+            or len(specimen.strip()) > 120
+            or not isinstance(priority, str)
+            or priority not in {"routine", "urgent"}
+        ):
+            return None
+        return {
+            "testName": test_name.strip(),
+            "specimen": specimen.strip(),
+            "priority": priority,
+        }
+
+    if unit == "radiology":
+        allowed = {"modality", "bodySite", "priority"}
+        if set(details) - allowed:
+            return None
+        modality = details.get("modality")
+        body_site = details.get("bodySite")
+        priority = details.get("priority", "routine")
+        if (
+            not isinstance(modality, str)
+            or modality not in {"x_ray", "ct", "mri", "ultrasound", "other"}
+            or not isinstance(body_site, str)
+            or not body_site.strip()
+            or len(body_site.strip()) > 160
+            or not isinstance(priority, str)
+            or priority not in {"routine", "urgent"}
+        ):
+            return None
+        return {
+            "modality": modality,
+            "bodySite": body_site.strip(),
+            "priority": priority,
+        }
+    return None
+
+
+def _department_values(body):
+    if not isinstance(body, dict):
+        return None
+    if set(body) - {*_DEPARTMENT_FIELDS, "active"}:
+        return None
+
+    values = {}
+    limits = {
+        "name_en": 120,
+        "name_am": 120,
+        "description_en": 1000,
+        "description_am": 1000,
+        "location_en": 240,
+        "location_am": 240,
+    }
+    for field in _DEPARTMENT_FIELDS:
+        value = body.get(field, "")
+        if not isinstance(value, str) or len(value.strip()) > limits[field]:
+            return None
+        value = value.strip()
+        if field in {"name_en", "name_am", "location_en", "location_am"} and not value:
+            return None
+        values[field] = value
+    active = body.get("active", True)
+    if not isinstance(active, bool):
+        return None
+    values["active"] = active
+    return values
+
+
+@doctor_consultations.route("/api/session", methods=["GET"])
+def get_session_access():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    configured_admin_uid = os.environ.get("ICT_ADMIN_UID", "").strip()
+    is_ict_admin = bool(configured_admin_uid) and claims.get("uid") == configured_admin_uid
+    refresh_token = False
+    if is_ict_admin and claims.get("ict_admin") is not True:
+        try:
+            user = auth_client.get_user(claims["uid"])
+            custom_claims = dict(user.custom_claims or {})
+            custom_claims["ict_admin"] = True
+            auth_client.set_custom_user_claims(user.uid, custom_claims)
+            refresh_token = True
+        except (ValueError, exceptions.FirebaseError):
+            current_app.logger.exception("Could not configure ICT admin claim")
+            return jsonify({"error": "ict_admin_claim_update_failed"}), 503
+    doctor_active = False
+    if _has_only_unit_role(claims, "doctor"):
+        try:
+            doctor_active = bool(_doctor_profile(db, claims["uid"]))
+        except exceptions.FirebaseError:
+            current_app.logger.exception("Could not verify active doctor profile")
+            return jsonify({"error": "doctor_profile_unavailable"}), 503
+    roles = sorted(
+        role for role in _ALL_UNIT_ROLES if claims.get(role) is True
+    )
+    return jsonify(
+        {
+            "unitRoles": roles,
+            "staff": claims.get("staff") is True,
+            "ictAdmin": is_ict_admin,
+            "ictAdminClaim": claims.get("ict_admin") is True,
+            "doctorActive": doctor_active,
+            "refreshToken": refresh_token,
+            "roleConflict": len(roles) > 1,
+        }
+    )
+
+
+@doctor_consultations.route("/api/ict/unit-roles", methods=["GET", "POST"])
+def manage_unit_roles():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    admin_error = _ict_authorized(claims)
+    if admin_error:
+        return admin_error
+
+    if request.method == "GET":
+        role = request.args.get("role", "")
+        if role not in _UNIT_ROLES:
+            return jsonify({"error": "invalid_unit_role"}), 400
+        try:
+            users = []
+            for document in (
+                db.collection("unit_users")
+                .where("role", "==", role)
+                .stream()
+            ):
+                user_data = document.to_dict()
+                if user_data.get("active") is not True:
+                    continue
+                try:
+                    user = auth_client.get_user(document.id)
+                except auth.UserNotFoundError:
+                    continue
+                if not _has_only_unit_role(user.custom_claims or {}, role):
+                    continue
+                users.append(
+                    {
+                        "uid": document.id,
+                        "displayName": user_data.get("displayName", ""),
+                        "email": user.email or "",
+                        "role": role,
+                    }
+                )
+            return jsonify({"users": users})
+        except (ValueError, exceptions.FirebaseError):
+            current_app.logger.exception("Could not list unit users")
+            return jsonify({"error": "unit_user_store_unavailable"}), 503
+
+    body = _json_object()
+    email = body.get("email") if body else None
+    role = body.get("role") if body else None
+    enabled = body.get("enabled") if body else None
+    password = body.get("password") if body else None
+    if (
+        not isinstance(email, str)
+        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())
+        or not isinstance(role, str)
+        or role not in _UNIT_ROLES
+        or not isinstance(enabled, bool)
+        or (
+            enabled
+            and (
+                not isinstance(password, str)
+                or len(password) < 12
+                or len(password) > 128
+            )
+        )
+    ):
+        return jsonify({"error": "invalid_unit_role_assignment"}), 400
+
+    try:
+        normalized_email = email.strip().lower()
+        created = False
+        try:
+            user = auth_client.get_user_by_email(normalized_email)
+        except auth.UserNotFoundError:
+            if not enabled:
+                return jsonify({"error": "unit_user_account_not_found"}), 404
+            user = auth_client.create_user(
+                email=normalized_email,
+                password=password,
+            )
+            created = True
+        if (user.custom_claims or {}).get("doctor") is True:
+            return jsonify({"error": "doctor_role_managed_separately"}), 409
+        if (
+            user.uid == os.environ.get("ICT_ADMIN_UID", "").strip()
+            or (user.custom_claims or {}).get("ict_admin") is True
+        ):
+            return jsonify({"error": "ict_admin_role_managed_separately"}), 409
+        if enabled and not created:
+            auth_client.update_user(user.uid, password=password)
+        custom_claims = dict(user.custom_claims or {})
+        for unit_role in _UNIT_ROLES:
+            custom_claims.pop(unit_role, None)
+        if enabled:
+            custom_claims[role] = True
+        auth_client.set_custom_user_claims(user.uid, custom_claims)
+        unit_user_ref = db.collection("unit_users").document(user.uid)
+        if enabled:
+            unit_user_ref.set(
+                {
+                    "uid": user.uid,
+                    "role": role,
+                    "displayName": user.display_name or "",
+                    "active": True,
+                    "updatedAt": firestore.SERVER_TIMESTAMP,
+                }
+            )
+        elif unit_user_ref.get().exists:
+            unit_user_ref.delete()
+    except auth.UserNotFoundError:
+        return jsonify({"error": "unit_user_account_not_found"}), 404
+    except (ValueError, exceptions.FirebaseError):
+        current_app.logger.exception("Could not update unit role assignment")
+        return jsonify({"error": "unit_role_update_failed"}), 500
+    return jsonify({"uid": user.uid, "role": role, "enabled": enabled})
+
+
+@doctor_consultations.route("/api/ict/departments", methods=["GET", "POST"])
+def manage_departments():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    admin_error = _ict_authorized(claims)
+    if admin_error:
+        return admin_error
+
+    department_collection = db.collection("departments")
+    if request.method == "GET":
+        try:
+            departments = []
+            for document in department_collection.stream():
+                data = document.to_dict()
+                departments.append({"id": document.id, **data})
+            return jsonify({"departments": departments})
+        except exceptions.FirebaseError:
+            current_app.logger.exception("Could not list hospital departments")
+            return jsonify({"error": "department_store_unavailable"}), 503
+
+    body = _json_object()
+    department_id = body.get("id") if body else None
+    values = _department_values(
+        {key: value for key, value in body.items() if key != "id"}
+        if body
+        else None
+    )
+    if (
+        not isinstance(department_id, str)
+        or not _DEPARTMENT_ID_PATTERN.fullmatch(department_id.strip())
+        or values is None
+    ):
+        return jsonify({"error": "invalid_department_details"}), 400
+
+    department_ref = department_collection.document(department_id.strip())
+    try:
+        if department_ref.get().exists:
+            return jsonify({"error": "department_already_exists"}), 409
+        department_ref.create(values)
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not create hospital department")
+        return jsonify({"error": "department_save_failed"}), 500
+    return jsonify({"id": department_id.strip(), **values}), 201
+
+
+@doctor_consultations.route(
+    "/api/ict/departments/<department_id>",
+    methods=["PATCH"],
+)
+def update_department(department_id):
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    admin_error = _ict_authorized(claims)
+    if admin_error:
+        return admin_error
+
+    values = _department_values(_json_object())
+    if not _DEPARTMENT_ID_PATTERN.fullmatch(department_id) or values is None:
+        return jsonify({"error": "invalid_department_details"}), 400
+
+    department_ref = db.collection("departments").document(department_id)
+    try:
+        if not department_ref.get().exists:
+            return jsonify({"error": "department_not_found"}), 404
+        department_ref.update(values)
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not update hospital department")
+        return jsonify({"error": "department_save_failed"}), 500
+    return jsonify({"id": department_id, **values})
+
+
+@doctor_consultations.route("/api/ict/consultation-requests", methods=["GET"])
+@doctor_consultations.route("/api/staff/consultation-requests", methods=["GET"])
+def list_consultation_requests():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if request.path.startswith("/api/staff/"):
+        if not (claims.get("staff") is True or _has_only_unit_role(claims, "card_room")):
+            return jsonify({"error": "request_review_role_required"}), 403
+    else:
+        admin_error = _ict_authorized(claims)
+        if admin_error:
+            return admin_error
+
+    status_filter = request.args.get("status", "pending")
+    if status_filter not in {"pending", "approved", "rejected", "all"}:
+        return jsonify({"error": "invalid_status_filter"}), 400
+    try:
+        query = db.collection("consultation_requests")
+        if status_filter != "all":
+            query = query.where("status", "==", status_filter)
+        requests_list = []
+        for document in query.stream():
+            data = document.to_dict()
+            for field in ("createdAt", "reviewedAt"):
+                value = data.get(field)
+                if value is not None and hasattr(value, "isoformat"):
+                    data[field] = value.isoformat()
+            requests_list.append({"requestId": document.id, **data})
+        return jsonify({"requests": requests_list})
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not list consultation requests")
+        return jsonify({"error": "request_store_unavailable"}), 503
+
+
+@doctor_consultations.route(
+    "/api/ict/consultation-requests/<request_id>",
+    methods=["PATCH"],
+)
+@doctor_consultations.route(
+    "/api/staff/consultation-requests/<request_id>",
+    methods=["PATCH"],
+)
+def review_consultation_request(request_id):
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if request.path.startswith("/api/staff/"):
+        if not (claims.get("staff") is True or _has_only_unit_role(claims, "card_room")):
+            return jsonify({"error": "request_review_role_required"}), 403
+    else:
+        admin_error = _ict_authorized(claims)
+        if admin_error:
+            return admin_error
+
+    body = _json_object()
+    status = body.get("status") if body else None
+    if not isinstance(status, str) or status not in {"approved", "rejected"}:
+        return jsonify({"error": "invalid_review_status"}), 400
+
+    request_ref = db.collection("consultation_requests").document(request_id)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def update_request(transaction):
+        request_snapshot = transaction.get(request_ref)
+        if not request_snapshot.exists:
+            return "not_found"
+        request_data = request_snapshot.to_dict()
+        if request_data.get("status") != "pending":
+            return "already_reviewed"
+        if (
+            status == "approved"
+            and request_data.get("category") == "private_patient"
+            and request_data.get("paymentStatus") != "verified"
+        ):
+            return "payment_not_verified"
+        transaction.update(
+            request_ref,
+            {
+                "status": status,
+                "reviewedAt": firestore.SERVER_TIMESTAMP,
+                "reviewerUid": claims["uid"],
+            },
+        )
+        return "updated"
+
+    try:
+        result = update_request(transaction)
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not review consultation request")
+        return jsonify({"error": "request_review_failed"}), 500
+
+    if result == "not_found":
+        return jsonify({"error": "request_not_found"}), 404
+    if result == "already_reviewed":
+        return jsonify({"error": "request_already_reviewed"}), 409
+    if result == "payment_not_verified":
+        return jsonify({"error": "payment_not_verified"}), 409
+    return jsonify({"requestId": request_id, "status": status})
+
+
+@doctor_consultations.route("/api/ict/staff-claims", methods=["POST"])
+def set_staff_claim():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, _ = identity
+    admin_error = _ict_authorized(claims)
+    if admin_error:
+        return admin_error
+
+    body = _json_object()
+    email = body.get("email") if body else None
+    enabled = body.get("enabled") if body else None
+    if (
+        not isinstance(email, str)
+        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())
+        or not isinstance(enabled, bool)
+    ):
+        return jsonify({"error": "invalid_staff_details"}), 400
+    email = email.strip().lower()
+
+    try:
+        user = auth_client.get_user_by_email(email)
+        custom_claims = dict(user.custom_claims or {})
+        if enabled:
+            custom_claims["staff"] = True
+        else:
+            custom_claims.pop("staff", None)
+        auth_client.set_custom_user_claims(user.uid, custom_claims)
+    except auth.UserNotFoundError:
+        return jsonify({"error": "staff_account_not_found"}), 404
+    except (ValueError, exceptions.FirebaseError):
+        current_app.logger.exception("Could not update staff custom claims")
+        return jsonify({"error": "staff_claim_update_failed"}), 500
+    return jsonify({"uid": user.uid, "email": user.email, "staff": enabled})
+
+
+@doctor_consultations.route("/api/doctor/unit-users", methods=["GET"])
+def list_order_assignees():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    doctor_error = _doctor_request_error(claims, db)
+    if doctor_error:
+        return doctor_error
+
+    unit = request.args.get("unit", "")
+    if unit not in _ORDER_UNITS:
+        return jsonify({"error": "invalid_order_unit"}), 400
+    try:
+        users = []
+        for document in (
+            db.collection("unit_users")
+            .where("role", "==", unit)
+            .stream()
+        ):
+            if document.to_dict().get("active") is not True:
+                continue
+            try:
+                user = auth_client.get_user(document.id)
+            except auth.UserNotFoundError:
+                continue
+            if not _has_only_unit_role(user.custom_claims or {}, unit):
+                continue
+            users.append(
+                {
+                    "uid": document.id,
+                    "displayName": document.to_dict().get("displayName", ""),
+                }
+            )
+        return jsonify({"users": users})
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not list order assignees")
+        return jsonify({"error": "unit_user_store_unavailable"}), 503
+
+
+@doctor_consultations.route("/api/doctor/unit-orders", methods=["GET", "POST"])
+def manage_doctor_unit_orders():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    doctor_error = _doctor_request_error(claims, db)
+    if doctor_error:
+        return doctor_error
+    doctor_uid = claims["uid"]
+
+    if request.method == "GET":
+        consultation_id = request.args.get("consultationId", "").strip()
+        if not consultation_id:
+            return jsonify({"error": "consultation_id_required"}), 400
+        consultation = (
+            db.collection("consultations")
+            .document(consultation_id)
+            .get()
+        )
+        if not consultation.exists or consultation.to_dict().get("doctorUid") != doctor_uid:
+            return jsonify({"error": "consultation_not_found"}), 404
+        try:
+            orders = []
+            for document in (
+                db.collection("doctor_unit_orders")
+                .where("consultationId", "==", consultation_id)
+                .stream()
+            ):
+                private_order = document.to_dict()
+                if private_order.get("doctorUid") != doctor_uid:
+                    continue
+                public_order = (
+                    db.collection(_unit_order_collection(private_order["unit"]))
+                    .document(document.id)
+                    .get()
+                )
+                if public_order.exists:
+                    orders.append(
+                        {
+                            "orderId": document.id,
+                            "unit": private_order["unit"],
+                            "patientCode": private_order["patientCode"],
+                            **public_order.to_dict(),
+                        }
+                    )
+            return jsonify({"orders": orders})
+        except (KeyError, exceptions.FirebaseError):
+            current_app.logger.exception("Could not list doctor unit orders")
+            return jsonify({"error": "unit_order_store_unavailable"}), 503
+
+    body = _json_object()
+    consultation_id = body.get("consultationId") if body else None
+    unit = body.get("unit") if body else None
+    assigned_uid = body.get("assignedUid") if body else None
+    details = body.get("details") if body else None
+    valid_unit = isinstance(unit, str) and unit in _ORDER_UNITS
+    values = _unit_order_values(unit, details) if valid_unit else None
+    if (
+        set(body or {}) != {"consultationId", "unit", "assignedUid", "details"}
+        or not isinstance(consultation_id, str)
+        or not consultation_id.strip()
+        or not valid_unit
+        or not isinstance(assigned_uid, str)
+        or not assigned_uid.strip()
+        or values is None
+    ):
+        return jsonify({"error": "invalid_unit_order"}), 400
+
+    consultation = (
+        db.collection("consultations")
+        .document(consultation_id.strip())
+        .get()
+    )
+    if (
+        not consultation.exists
+        or consultation.to_dict().get("doctorUid") != doctor_uid
+        or consultation.to_dict().get("status") == "completed"
+    ):
+        return jsonify({"error": "consultation_not_found"}), 404
+
+    try:
+        assignee = auth_client.get_user(assigned_uid.strip())
+    except auth.UserNotFoundError:
+        return jsonify({"error": "unit_assignee_not_found"}), 404
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not verify unit order assignee")
+        return jsonify({"error": "unit_assignee_lookup_failed"}), 503
+    if not _has_only_unit_role(assignee.custom_claims or {}, unit):
+        return jsonify({"error": "unit_assignee_role_required"}), 403
+
+    order_id = uuid.uuid4().hex
+    patient_code = f"MC-{secrets.token_hex(4).upper()}"
+    public_collection = _unit_order_collection(unit)
+    public_order = {
+        "orderId": order_id,
+        "assignedUid": assignee.uid,
+        "patientCode": patient_code,
+        **values,
+        "status": "pending",
+        "createdAt": firestore.SERVER_TIMESTAMP,
+    }
+    if unit == "lab":
+        public_order["result"] = ""
+    elif unit == "radiology":
+        public_order["report"] = ""
+    private_order = {
+        "consultationId": consultation_id.strip(),
+        "patientUid": consultation.to_dict().get("patientUid"),
+        "doctorUid": doctor_uid,
+        "unit": unit,
+        "assignedUid": assignee.uid,
+        "patientCode": patient_code,
+        "createdAt": firestore.SERVER_TIMESTAMP,
+    }
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def create_order(transaction):
+        transaction.create(
+            db.collection("doctor_unit_orders").document(order_id),
+            private_order,
+        )
+        transaction.create(
+            db.collection(public_collection).document(order_id),
+            public_order,
+        )
+
+    try:
+        create_order(transaction)
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not create assigned unit order")
+        return jsonify({"error": "unit_order_create_failed"}), 500
+    return (
+        jsonify(
+            {
+                "orderId": order_id,
+                "unit": unit,
+                "patientCode": patient_code,
+                "status": "pending",
+            }
+        ),
+        201,
+    )
+
+
+@doctor_consultations.route("/api/unit/orders", methods=["GET"])
+def list_assigned_unit_orders():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    unit = request.args.get("unit", "")
+    if unit not in _ORDER_UNITS:
+        return jsonify({"error": "invalid_order_unit"}), 400
+    if not _has_only_unit_role(claims, unit):
+        return jsonify({"error": "unit_role_required"}), 403
+
+    try:
+        orders = []
+        for document in (
+            db.collection(_unit_order_collection(unit))
+            .where("assignedUid", "==", claims["uid"])
+            .stream()
+        ):
+            data = document.to_dict()
+            if (
+                not isinstance(data, dict)
+                or data.get("assignedUid") != claims["uid"]
+                or set(data) - _UNIT_ORDER_FIELDS[unit]
+            ):
+                continue
+            safe_data = {
+                field: value
+                for field, value in data.items()
+                if field in _UNIT_ORDER_FIELDS[unit]
+            }
+            for field, value in list(safe_data.items()):
+                if hasattr(value, "isoformat"):
+                    safe_data[field] = value.isoformat()
+            orders.append({**safe_data, "orderId": document.id})
+        return jsonify({"orders": orders})
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not list assigned unit orders")
+        return jsonify({"error": "unit_order_store_unavailable"}), 503
+
+
+@doctor_consultations.route("/api/finance/payment-verifications", methods=["GET"])
+def list_payment_verifications():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _has_only_unit_role(claims, "finance"):
+        return jsonify({"error": "finance_role_required"}), 403
+
+    try:
+        verifications = []
+        for document in (
+            db.collection("consultation_requests")
+            .where("category", "==", "private_patient")
+            .stream()
+        ):
+            data = document.to_dict()
+            if data.get("category") != "private_patient":
+                continue
+            reference = data.get("paymentReference")
+            if not isinstance(reference, str) or not reference.strip():
+                continue
+            verifications.append(
+                {
+                    "requestId": document.id,
+                    "paymentReference": reference,
+                    "amount": data.get("verifiedAmount"),
+                    "status": data.get("paymentStatus", "pending"),
+                }
+            )
+        return jsonify({"verifications": verifications})
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not list payment verifications")
+        return jsonify({"error": "payment_store_unavailable"}), 503
+
+
+@doctor_consultations.route(
+    "/api/finance/payment-verifications/<request_id>",
+    methods=["PATCH"],
+)
+def review_payment_verification(request_id):
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _has_only_unit_role(claims, "finance"):
+        return jsonify({"error": "finance_role_required"}), 403
+
+    body = _json_object()
+    amount = body.get("amount") if body else None
+    status = body.get("status") if body else None
+    valid_amount = (
+        amount is None
+        or (
+            not isinstance(amount, bool)
+            and isinstance(amount, (int, float))
+            and 0 < amount <= 1000000000
+            and math.isfinite(amount)
+        )
+    )
+    if (
+        set(body or {}) != {"amount", "status"}
+        or not valid_amount
+        or not isinstance(status, str)
+        or status not in {"verified", "rejected"}
+        or (status == "verified" and amount is None)
+    ):
+        return jsonify({"error": "invalid_payment_verification"}), 400
+
+    request_ref = db.collection("consultation_requests").document(request_id)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def update_payment(transaction):
+        request_snapshot = transaction.get(request_ref)
+        if not request_snapshot.exists:
+            return "not_found"
+        request_data = request_snapshot.to_dict()
+        if (
+            request_data.get("category") != "private_patient"
+            or not isinstance(request_data.get("paymentReference"), str)
+        ):
+            return "not_payment_request"
+        if request_data.get("paymentStatus", "pending") != "pending":
+            return "already_reviewed"
+        transaction.update(
+            request_ref,
+            {
+                "paymentStatus": status,
+                "verifiedAmount": float(amount) if amount is not None else None,
+                "financeReviewedAt": firestore.SERVER_TIMESTAMP,
+                "financeReviewerUid": claims["uid"],
+            },
+        )
+        return "updated"
+
+    try:
+        result = update_payment(transaction)
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not review payment reference")
+        return jsonify({"error": "payment_verification_failed"}), 500
+    if result == "not_found":
+        return jsonify({"error": "payment_request_not_found"}), 404
+    if result == "not_payment_request":
+        return jsonify({"error": "payment_reference_required"}), 400
+    if result == "already_reviewed":
+        return jsonify({"error": "payment_already_reviewed"}), 409
+    return jsonify({"requestId": request_id, "status": status, "amount": amount})
+
+
 @doctor_consultations.route("/api/ict/doctors", methods=["GET", "POST"])
 def manage_doctors():
     identity, claims, error = _request_identity()
@@ -122,6 +1031,18 @@ def manage_doctors():
         doctors = []
         for document in db.collection("doctors").stream():
             data = document.to_dict()
+            try:
+                doctor_claim = (
+                    auth_client.get_user(document.id).custom_claims or {}
+                ).get("doctor") is True
+            except auth.UserNotFoundError:
+                doctor_claim = False
+            except exceptions.FirebaseError:
+                current_app.logger.exception(
+                    "Could not verify doctor claim for %s",
+                    document.id,
+                )
+                return jsonify({"error": "doctor_claim_lookup_failed"}), 503
             doctors.append(
                 {
                     "uid": document.id,
@@ -130,6 +1051,7 @@ def manage_doctors():
                     "departmentIds": data.get("departmentIds", []),
                     "licenseNumber": data.get("licenseNumber", ""),
                     "active": data.get("active") is True,
+                    "doctorClaim": doctor_claim,
                     "createdAt": data.get("createdAt").isoformat()
                     if data.get("createdAt")
                     else None,
@@ -239,6 +1161,39 @@ def manage_doctors():
         ),
         201,
     )
+
+
+@doctor_consultations.route(
+    "/api/ict/doctors/<doctor_uid>/refresh-claims",
+    methods=["POST"],
+)
+def refresh_doctor_claims(doctor_uid):
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    admin_error = _ict_authorized(claims)
+    if admin_error:
+        return admin_error
+
+    doctor_snapshot = db.collection("doctors").document(doctor_uid).get()
+    if not doctor_snapshot.exists or doctor_snapshot.to_dict().get("active") is not True:
+        return jsonify({"error": "active_doctor_not_found"}), 404
+
+    try:
+        user = auth_client.get_user(doctor_uid)
+        custom_claims = dict(user.custom_claims or {})
+        custom_claims.update({"doctor": True, "role": "doctor"})
+        auth_client.set_custom_user_claims(doctor_uid, custom_claims)
+    except auth.UserNotFoundError:
+        return jsonify({"error": "doctor_auth_account_not_found"}), 404
+    except (ValueError, exceptions.FirebaseError):
+        current_app.logger.exception(
+            "Could not refresh doctor custom claims for %s",
+            doctor_uid,
+        )
+        return jsonify({"error": "doctor_claim_update_failed"}), 500
+    return jsonify({"uid": doctor_uid, "doctor": True})
 
 
 @doctor_consultations.route(
@@ -421,7 +1376,7 @@ def change_doctor_password():
     profile_ref = db.collection("doctors").document(uid)
     profile_snapshot = profile_ref.get()
     if (
-        claims.get("doctor") is not True
+        not _has_only_unit_role(claims, "doctor")
         or not profile_snapshot.exists
         or profile_snapshot.to_dict().get("active") is not True
         or profile_snapshot.to_dict().get("mustChangePassword") is not True
@@ -455,7 +1410,7 @@ def create_consultation():
         return error
     _, db = identity
     patient_uid = claims.get("uid")
-    if claims.get("doctor") is True:
+    if not _is_patient_account(claims):
         return jsonify({"error": "patient_account_required"}), 403
 
     body = _json_object()
@@ -593,13 +1548,18 @@ def update_consultation_status(consultation_id):
         return error
     _, db = identity
     doctor_uid = claims.get("uid")
-    if claims.get("doctor") is not True:
-        return jsonify({"error": "doctor_account_required"}), 403
+    doctor_error = _doctor_request_error(claims, db)
+    if doctor_error:
+        return doctor_error
 
     body = _json_object()
     new_status = body.get("status") if body else None
     scheduled_for = body.get("scheduledFor", "") if body else ""
-    if new_status not in {"in_progress", "scheduled", "completed"}:
+    if not isinstance(new_status, str) or new_status not in {
+        "in_progress",
+        "scheduled",
+        "completed",
+    }:
         return jsonify({"error": "invalid_status"}), 400
     if not isinstance(scheduled_for, str) or len(scheduled_for.strip()) > 160:
         return jsonify({"error": "invalid_schedule"}), 400

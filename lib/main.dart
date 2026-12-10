@@ -1,33 +1,31 @@
-import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firebase_options.dart';
-import 'screens/consultation_screen.dart';
-import 'screens/google_sign_in_screen.dart';
+import 'app_languages.dart';
+import 'offline_guide_expansions.dart';
+import 'services/offline_icd11_search.dart';
+import 'services/ai_data_consent.dart';
+import 'screens/consultation_access_screen.dart';
 import 'screens/hospital_info_screen.dart';
-import 'services/chat_guardrails.dart';
-import 'services/chat_responses.dart';
-import 'services/offline_medical_triage.dart';
-import 'services/offline_hospital_info.dart';
+import 'screens/portal_route_guard.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) usePathUrlStrategy();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const MisrakChoraApp());
 }
 
 class MisrakChoraApp extends StatelessWidget {
-  const MisrakChoraApp({super.key, this.authStateChanges});
-
-  final Stream<User?>? authStateChanges;
+  const MisrakChoraApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -45,30 +43,34 @@ class MisrakChoraApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: _AuthenticationGate(authStateChanges: authStateChanges),
-    );
-  }
-}
-
-class _AuthenticationGate extends StatelessWidget {
-  const _AuthenticationGate({this.authStateChanges});
-
-  final Stream<User?>? authStateChanges;
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<User?>(
-      stream: authStateChanges ?? FirebaseAuth.instance.authStateChanges(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting &&
-            !snapshot.hasData) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
+      initialRoute: '/',
+      onGenerateRoute: (settings) {
+        final path = Uri.tryParse(settings.name ?? '/')?.path ?? '/';
+        const roleRoutes = {
+          '/doctor': 'doctor',
+          '/doctor-login': 'doctor',
+          '/card-room': 'card_room',
+          '/pharmacy': 'pharmacy',
+          '/laboratory': 'lab',
+          '/radiology': 'radiology',
+          '/finance': 'finance',
+          '/ict-admin': 'ict_admin',
+          '/staff-review': 'staff',
+        };
+        if (path != '/' && !roleRoutes.containsKey(path)) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) =>
+                const Scaffold(body: Center(child: Text('Page not found.'))),
           );
         }
-        final user = snapshot.data;
-        if (user == null) return const GoogleSignInScreen();
-        return ClinicalChatScreen(key: ValueKey(user.uid), user: user);
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => PortalRouteGuard(
+            expectedRole: roleRoutes[path],
+            patientBuilder: () => const ClinicalChatScreen(),
+          ),
+        );
       },
     );
   }
@@ -119,13 +121,13 @@ class _ChatSession {
 const List kOfflineMedicalTopics = [
   {
     "category": "የሰውነት አካላት ንጽጽር",
-    "name": "ሳንባ (Lungs)",
+    "name": "ሳንባ",
     "mode": "comparison",
     "healthyPhoto": "assets/lungs_healthy.png",
     "diseasedPhoto": "assets/lungs_diseased.png",
     "healthyCaption": "ጤናማ ሳንባ",
     "diseasedCaption": "በሲጋራ የተጎዳ ሳንባ",
-    "guide": "1. መግቢያና ምንነት\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን (O2) ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን (CO2) ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች (Alveoli) ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች / Pneumonia እና ሳንባ ነቀርሳ / Tuberculosis) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ (COPD)፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ (second-hand smoke) መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ (mask) መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
+    "guide": "1. መግቢያና ምንነት\n• ሳንባ በደረት ጎድጓዳ ውስጥ የሚገኝ ዋና የመተንፈሻ አካል ሲሆን ከምንተነፍሰው አየር ውስጥ ኦክስጅንን  ወደ ደም ዝውውር ያስገባል፣ ከሰውነት የተመረተውን ካርቦን ዳይኦክሳይድን  ደግሞ ወደ ውጭ ያስወጣል።\n• ጤናማ ሳንባ ለስላሳ፣ ተለጣطيና በሚሊዮን የሚቆጠሩ ትናንሽ የአየር ከረጢቶች  ያሉት ሲሆን የሰውነት ህዋሳት በቂ ኦክስጅን እንዲያገኙ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• በአየር የሚተላለፉ ባክቴሪያዎች፣ ቫይረሶችና ፈንገሶች (ለምሳሌ የሳንባ ምች እና ሳንባ ነቀርሳ) ቀጥታ የሳንባ ኢንፌክሽን ያስከትላሉ።\n• የሲጋራ ጭስ፣ የአየር ብክለት፣ የኢንዱስትሪ/የስራ ቦታ አቧራና ኬሚካሎች የሳንባ ህብረ ህዋሳትን በሂደት ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል (ደረቅ ወይም አክታ ያለው)፣ የትንፋሽ ማጠር ወይም በቀላሉ መድከም፣ የደረት ህመም ወይም ጥብደት፣ የትኩሳት ወይም የክብደት መቀነስ ምልክቶች ሊታዩ ይችላሉ።\n• ሕክምና ካልተደረገ የኦክስጅን እጥረት፣ ሥር የሰደደ የሳንባ በሽታ ፣ የሳንባ ጠባሳ ወይም ከባድ የመተንፈስ ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• ሲጋራን ሙሉ በሙሉ አለማጨስ እና ከሁለተኛ እጅ ጭስ  መራቅ።\n• የቤትና የስራ ቦታ አየርን ንጹሕ ማድረግ፣ አስፈላጊ ሆኖ ሲገኝ የአፍና የአፍንጫ መሸፈኛ  መጠቀም፣ እጅን መታጠብና የክትባት መርሃ ግብሮችን መከታተል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ከባድ የትንፋሽ እጥረት፣ የደረት ህመም፣ ደም የቀላቀለ ሳል ወይም ከፍተኛ ትኩሳት ሲታይ ወዲያውኑ ወደ ሆስፒታል ወይም ጤና ተቋም ይሂዱ።\n• በሐኪም የታዘዙ መድኃኒቶችን (እንደ አንቲባዮቲክ ወይም የቲቢ መድኃኒት) ሳያቋርጡ በትክክል ይውሰዱ እና የክትትል ምርመራ ያድርጉ።",
     "translations": {
       "አማርኛ": {
         "name": "ሳንባ (Lungs)",
@@ -133,14 +135,20 @@ const List kOfflineMedicalTopics = [
       },
       "English": {
         "name": "Lungs",
+        "healthyCaption": "Healthy lungs",
+        "diseasedCaption": "Smoking-damaged lungs",
         "guide": "1. Introduction & Overview — Lungs\n• The lungs are vital respiratory organs inside the chest that bring oxygen from inhaled air into the bloodstream and remove carbon dioxide from the body.\n• Healthy lungs are elastic and contain millions of tiny air sacs (alveoli) that ensure body tissues receive steady oxygen.\n\n2. Transmission & Causes\n• Airborne bacteria, viruses, and other germs (such as pneumonia and tuberculosis) can cause direct lung infections.\n• Tobacco smoke, air pollution, dust, and chemical fumes gradually damage lung tissue and airways.\n\n3. Symptoms & Complications\n• Persistent cough (dry or with phlegm), shortness of breath, chest pain or tightness, fever, or unexplained weight loss may occur.\n• Without timely care, complications can include low blood oxygen, chronic lung disease, or severe respiratory distress.\n\n4. Prevention\n• Avoid smoking completely and stay away from second-hand smoke.\n• Keep indoor and workplace air clean, wear masks when exposed to dust or smoke, wash hands regularly, and stay up to date on recommended vaccinations.\n\n5. What to Do After Exposure / Diagnosis\n• Seek immediate hospital care for severe shortness of breath, chest pain, coughing blood, or high fever.\n• Take prescribed medications for the full duration advised by your clinician and attend follow-up checkups.",
       },
       "ትግርኛ": {
         "name": "ሳንባ",
+        "healthyCaption": "ጥዑይ ሳንባ",
+        "diseasedCaption": "ብሽጋራ ዝተጎድአ ሳንባ",
         "guide": "1. መእተዊን ትርጉምን — ሳንባ\n• ሳንባ ኣብ ውሽጢ ሕቑፊ ዝርከብ ቀንዲ ኣካል ምስትንፋስ ኮይኑ፡ ካብ እንስትንፍሶ ኣየር ኦክስጅን (O2) ናብ ደም የእቱ፡ ካብ ሰብነት ዝወጸ ካርቦን ዳይኦክሳይድ (CO2) ድማ ናብ ወጻኢ የውጽእ።\n• ጥዑይ ሳንባ ልስሉስን ተጣጣፍን ኮይኑ፡ ብሚልዮናት ዝቑጸሩ ናእሽቱ ከረጢታት ኣየር (Alveoli) ኣለዎ፡ እዚ ድማ ኣካላት ሰብነት እኹል ኦክስጅን ክረኽቡ ይሕግዝ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብኣየር ዝመሓላለፉ ባክተርያታት፡ ቫይረሳትን ፈንገሳትን (ንኣብነት ኒሞንያን ቲቢን) ቀጥታ ናይ ሳንባ ረኽሲ የስዕቡ።\n• ትኪ ሽጋራ፡ ብከላ ኣየር፡ ሓመድን ኬሚካላትን ብቀስታ ንሕብረ ህዋሳት ሳንባ ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ዘይቋርጽ ስዓል፡ ምሕጻር ትንፋስ ወይ ቀልጢፍካ ምድካም፡ ቃንዛ ወይ ምጥባቕ ኣብ ሕቑፊ፡ ረስኒ ወይ ምንካይ ክብደት ክርአ ይኽእል።\n• ሕክምና እንተዘይተገይሩ፡ ሕጽረት ኦክስጅን፡ ስር ዝሰደደ ሕማም ሳንባ ወይ ከቢድ ጸገም ምስትንፋስ ከስዕብ ይኽእል።\n\n4. ምክልኻል\n• ሽጋራ ምሉእ ብምሉእ ዘይምትካኽን ካብ ትኪ ሽጋራ ምርሓቕን።\n• ኣየር ገዛን ቦታ ስራሕን ጽሩይ ምግባር፡ ኣድላዪ ኮይኑ ምስ ዝርከብ ማስክ ምጥቃም፡ ኢድ ምሕጻብን ክታበት ብግቡእ ምውሳድን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ከቢድ ሕጽረት ትንፋስ፡ ቃንዛ ሕቑፊ፡ ደም ዝሓወሰ ስዓል ወይ ልዑል ረስኒ እንተሃልዩ ቀልጢፍካ ናብ ሆስፒታል ምኻድ።\n• ዝተኣዘዙ መድሃኒታት ከየቋረጽካ ምውሳድን ምክትታል ምግባርን።",
       },
       "Afaan Oromoo": {
         "name": "Sombaa",
+        "healthyCaption": "Sombaa fayyaa qabu",
+        "diseasedCaption": "Sombaa aaraan sigaaraa miidhame",
         "guide": "1. Seensa fi Maalummaa — Sombaa\n• Sombaan qaama hargansuu qoma keessatti argamu yoo ta'u, qilleensa afuuffannu keessaa oksijiinii (O2) gara dhiigaatti dabarsa, kaarboon daayi'oksaayidii (CO2) ammoo gara alaatti baasa.\n• Sombaan fayyaa qabu laafaa fi daddabaa ta'ee, qalqalloo qilleensaa miliyoonaan lakkaa'aman (Alveoli) qabaachuun qaamni oksijiinii gahaa akka argatu godha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Baakteeriyaa, vaayirasii fi jarmoota qilleensaan daddarban (fkn. Dhukkuba Sombaa / Pneumonia fi TB) infekshinii sombaa fidu.\n• Aara sigaaraa, faalama qilleensaa, awwaaraa fi keemikaalota yeroo dheeraa keessatti tishuu sombaa miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Qufaa walirraa hin cinne, hargansuu ciccituu ykn dafanii dadhabuu, dhukkubbii ykn dhiphina qomaa, ho'ina qaamaa fi ulfaatinni hir'achuu mul'achuu danda'a.\n• Yoo dafanii hin yaalamne, hanqina oksijiinii, dhukkuba sombaa yeroo dheeraa fi rakkina hargansuu cimaa fiduu danda'a.\n\n4. Ittisa\n• Sigaaraa xuuxuu guutummaatti dhiisuu fi aara sigaaraa irraa fagaachuu.\n• Qilleensa manaa fi bakka hojii qulqulleessuu, yeroo barbaachisutti maaskii fayyadamuu, harka dhiqachuu fi talaallii fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Hanqina hargansuu cimaa, dhukkubbii qomaa, qufaa dhiiga qabu ykn ho'ina qaamaa guddaa yoo argame dafanii gara hospitaalaa deemu.\n• Qoricha ogeessaan ajajame osoo addaan hin kutin sirriitti fudhachuu fi hordoffii gochuu.",
       },
       "Afar": {
@@ -152,6 +160,8 @@ const List kOfflineMedicalTopics = [
       },
       "Somali": {
         "name": "Sambabka",
+        "healthyCaption": "Sambab caafimaad qaba",
+        "diseasedCaption": "Sambab sigaarku waxyeelleeyay",
         "guide": "1. Hordhac iyo Macnaha — Sambabka\n• Sambabku waa xubinta ugu muhiimsan ee neefsashada oo ku taal laabta, waxayna ogsijiinta (O2) ka soo qaaddaa hawada la neefsado iyadoo gelisa dhiigga, halka ay kaarboon laba-ogsaydh (CO2) ka saarto jirka.\n• Sambabka caafimaadka qaba waa mid dabacsan oo leh malaayiin kiishash yar yar oo hawo ah (Alveoli) kuwaas oo hubiya in unugyada jirku helaan ogsijiin ku filan.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Bakteeriyada, fayrasyada iyo jeermiska hawada la isugu gudbiyo (sida oof-wareenka/Pneumonia iyo qaaxada/TB) waxay keenaan caabuq sambabka ah.\n• Qiiqu sigaarka, wasakhowga hawada, boodhka iyo kiimikooyinka ayaa si tartiib ah u dhaawaca unugyada sambabka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Qufac joogto ah, neefsashada oo ku dhegta ama daal degdeg ah, xanuun ama ciriiri laabta ah, qandho ama miisaanka oo yaraada ayaa laga yaabaa inay muuqdaan.\n• Haddii aan la daweyn waxaa iman kara ogsijiin yari, cudur sambabka ah oo daba dheeraada ama dhibaato neefsasho oo halis ah.\n\n4. Ka-hortagga\n• Ka fogaanshaha sigaarka gabi ahaanba iyo ka fogaanshaha qiiqa sigaarka ee dadka kale cabbaan.\n• Nadaafadda hawada guriga iyo goobta shaqada, xirashada maaskaro marka boodh ama qiiq jiro, gacmaha oo la dhaqo iyo qaadashada tallaalka.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Raadi daryeel caafimaad oo degdeg ah haddii aad aragto neefsasho la'aan daran, xanuun laabta ah, qufac dhiig leh ama qandho sare.\n• Qaado dawooyinka uu dhakhtarku qoray ilaa ay ka dhammaadaan oo samee la socosho caafimaad.",
       },
       "Sidaamu": {
@@ -214,11 +224,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "የመተንፈሻ አካላት መረጃ",
-    "name": "የመተንፈሻ አካላት (Respiratory Tract)",
+    "name": "የመተንፈሻ አካላት",
     "mode": "single",
     "photo": "assets/Resparatory.png",
-    "photoCaption": "የመተንፈሻ አካላት አወቃቀር፣ ጉዳቶችና ጥንቃቄ (Respiratory Tract)",
-    "guide": "1. መግቢያና ምንነት\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን (Pharynx/Larynx)፣ የአየር ቧንቧን (Trachea)፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች (droplets)፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
+    "photoCaption": "የመተንፈሻ አካላት አወቃቀር፣ ጉዳቶችና ጥንቃቄ",
+    "guide": "1. መግቢያና ምንነት\n• የመተንፈሻ አካላት አፍንጫን፣ የአፍንጫ ቀዳዳዎችን፣ ጉሮሮን ፣ የአየር ቧንቧን ፣ ብሮንካይ እና ሳንባን የሚያጠቃልል ስርዓት ነው።\n• አየርን በማጣራት፣ በማሞቅና እርጥበት በመስጠት ወደ ሳንባ በሰላም እንዲደርስ ያደርጋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ቫይረሶችና ባክቴሪያዎች በትንፋሽ ጠብታዎች ፣ በንክኪ ወይም በተበከሉ ነገሮች በቀላሉ ይተላለፋሉ።\n• አቧራ፣ ጭስ፣ የአበባ ዱቄት/አለርጂ እና ድንገተኛ የአየር ለውጥ የመተንፈሻ መንገዶችን ያበሳጫሉ።\n\n3. ምልክቶችና ችግሮች\n• የጉሮሮ ህመም ወይም መድረቅ፣ ማስነጠስ፣ የአፍንጫ መታፈን ወይም ፈሳሽ፣ ሳል፣ የድምጽ መሸነፍ እና ትኩሳት ይታያሉ።\n• ኢንፌክሽኑ ወደ ታችኛው የመተንፈሻ ክፍል ሲስፋፋ የብሮንካይተስ ወይም የሳንባ ምች ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• በሚያስሉበት ወይም በሚያስነጥሱበት ጊዜ አፍና አፍንጫን በክርን ወይም በቲሹ መሸፈን እና ቲሹን በአግባቡ ማስወገድ።\n• እጅን በሳሙናና በውሃ አዘውትሮ መታጠብ፣ ጭስና አቧራ መቀነስ እና የተጨናነቁ ቦታዎችን አየር ማናፈስ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ እረፍትና ፈሳሽ መውሰድ፤ በሐኪም ያልታዘዘ አንቲባዮቲክ በራስ አስተሳሰብ አለመውሰድ።\n• የትንፋሽ ማጠር፣ የደረት ህመም፣ የማያቋርጥ ከፍተኛ ትኩሳት ወይም ምልክቶች መባባስ ካለ ወዲያውኑ ወደ ጤና ተቋም ይሂዱ።",
     "translations": {
       "አማርኛ": {
         "name": "የመተንፈሻ አካላት (Respiratory Tract)",
@@ -306,13 +316,13 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "የሰውነት አካላት ንጽጽር",
-    "name": "ጉበት (Liver — ንጹሕ ጉበት vs በመጠጥ የተጎዳ)",
+    "name": "ጉበት",
     "mode": "comparison",
     "healthyPhoto": "assets/liver_healthy.png",
     "diseasedPhoto": "assets/liver_diseased.png",
     "healthyCaption": "ንጹሕ እና ጤናማ ጉበት",
     "diseasedCaption": "በመጠጥ የተጎዳ ጉበት",
-    "guide": "1. መግቢያና ምንነት\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች (B እና C) እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት (Jaundice)፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
+    "guide": "1. መግቢያና ምንነት\n• ጉበት ምግብን በማዋሃድ፣ መርዛማ ነገሮችን በማጣራት፣ የደም ስኳርን በማመጣጠን እና ጠቃሚ ፕሮቲኖችን በማምረት የሚሰራ ዋና አካል ነው። ጤናማ ጉበት የሰውነትን ኃይልና ሜታቦሊዝም በአግባቡ ይጠብቃል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የአልኮል (መጠጥ) ከመጠን በላይና አዘውትሮ መጠቀም በጉበት ላይ ስብ እንዲከማች፣ እብጠት እንዲፈጠርና ጠባሳ እንዲመጣ ያደርጋል። የሄፐታይተስ ቫይረሶች ቢ እና ሲ እና አንዳንድ መድኃኒቶችም ጉበትን ይጎዳሉ።\n\n3. ምልክቶችና ችግሮች\n• የዓይንና የቆዳ ቢጫነት ፣ በቀኝ የላይኛው ሆድ ህመም ወይም እብጠት፣ የምግብ ፍላጎት ማጣት፣ ማቅለሽለሽና ድካም ይታያሉ። ካልታከመ የጉበት ስራ ማቆም ወይም ከባድ የጤና ችግር ሊያስከትል ይችላል።\n\n4. መከላከያ\n• አልኮልን ማቆም ወይም ሙሉ በሙሉ መቆጠብ፤ በባዶ ሆድ ወይም በብዛት አለመጠጣት። የሄፐታይተስ ክትባት መውሰድ፣ ስለታማ ነገሮችን አለመጋራት እና መድኃኒትን በሐኪም ትዕዛዝ ብቻ መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• አልኮልን ወዲያውኑና ሙሉ በሙሉ ማቆም፤ ሐኪም ሳያማክሩ ሌላ መድኃኒት አለመውሰድ። ቢጫነት፣ የሆድ እብጠት ወይም ማስታወክ ሲታይ ፈጣን የሆስፒታል ህክምና ማግኘት።",
     "translations": {
       "አማርኛ": {
         "name": "ጉበት (Liver — ንጹሕ ጉበት vs በመጠጥ የተጎዳ)",
@@ -320,14 +330,20 @@ const List kOfflineMedicalTopics = [
       },
       "English": {
         "name": "Liver (Healthy Liver vs Alcohol-Damaged Liver)",
+        "healthyCaption": "Healthy liver",
+        "diseasedCaption": "Alcohol-damaged liver",
         "guide": "1. Introduction & Overview — Liver (Healthy Liver vs Alcohol-Damaged Liver)\n• The liver digests nutrients, detoxifies harmful substances, balances blood sugar, and produces essential proteins. A healthy liver supports metabolism and energy.\n\n2. Transmission & Causes\n• Heavy and frequent alcohol use can cause fatty liver, inflammation, and scarring (cirrhosis). Viral hepatitis (B and C) and certain medicines can also harm the liver.\n\n3. Symptoms & Complications\n• Yellowing of eyes or skin (jaundice), upper right abdominal pain or swelling, poor appetite, nausea, and fatigue may occur. Advanced damage risks liver failure.\n\n4. Prevention\n• Stop or avoid alcohol completely and avoid heavy drinking. Get Hepatitis B vaccination, avoid sharing sharp items, and use medicines only as prescribed.\n\n5. What to Do After Exposure / Diagnosis\n• Stop alcohol immediately and completely, and avoid unprescribed drugs. Seek urgent hospital care for jaundice, abdominal swelling, or persistent vomiting.",
       },
       "ትግርኛ": {
         "name": "ጉበት",
+        "healthyCaption": "ጥዑይ ጉበት",
+        "diseasedCaption": "ብኣልኮል ዝተጎድአ ጉበት",
         "guide": "1. መእተዊን ትርጉምን — ጉበት\n• ጉበት ምግብ ብምውሓድ፡ መርዛማ ነገራት ብምጽራይ፡ ጸቕጢ ሽኮር ብምምጥጣንን ጠቓሚ ፕሮቲናት ብምፍራይን ዝሰርሕ ቀንዲ ኣካል እዩ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ብዝሒ ኣልኮል ምስታይ፡ ቫይረሳት ሄፐታይተስ (Bን Cን) ከምኡውን ዘይተኣዘዙ መድሃኒታት ንጉበት ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ቢጫነት ዓይንን ቆርበትን፡ ቃንዛ ወይ ሕበጥ ኣብ የማናይ ላዕላይ ከብዲ፡ ምሕጻር ድሌት ምግቢ፡ ድኻምን ምትፋእን ይርአ።\n\n4. ምክልኻል\n• ኣልኮል ምቚራጽ፡ ክታበት ሄፐታይተስ ምውሳድ፡ ስለታማ ነገራት ዘይምክፋልን መድሃኒት ብትእዛዝ ሓኪም ጥራይ ምጥቃምን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• ኣልኮል ብቕልጡፍን ምሉእ ብምሉእን ምቚራጽ፡ ቢጫነት ወይ ሕበጥ ከብዲ ምስ ዝርአ ቀልጢፍካ ናብ ሆስፒታል ምኻድ።",
       },
       "Afaan Oromoo": {
         "name": "Tiruu",
+        "healthyCaption": "Tiruu fayyaa qabdu",
+        "diseasedCaption": "Tiruu alkooliin miidhame",
         "guide": "1. Seensa fi Maalummaa — Tiruu\n• Tiruun qaama nyaata bullessu, wantoota summaa'oo qulleessu, sukkaara dhiigaa madaalu fi pirootiinii barbaachisaa oomishu dha.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhugaatii alkoolii baay'isuu, vaayirasii hepaataayitii (B fi C) fi qoricha ogeessaan hin ajajamne tiruu miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Diimaachuu/keelloo ta'uu ijaa fi gogaa, dhukkubbii ykn dhiita'uu garaa mirgaa, dhabamuu fedhii nyaataa fi dadhabbii mul'ata.\n\n4. Ittisa\n• Alkoolii guutummaatti dhiisuu, talaallii hepaataayitii fudhachuu, meeshaalee qara qaban waliif qooduu dhiisuu fi qoricha ajaja ogeessaan qofa fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Alkoolii yeruma sana dhiisuu fi yoo iji/gogaan keelloo ta'e ykn dhiita'uun garaa mudate dafanii gara hospitaalaa deemu.",
       },
       "Afar": {
@@ -339,6 +355,8 @@ const List kOfflineMedicalTopics = [
       },
       "Somali": {
         "name": "Beerka",
+        "healthyCaption": "Beer caafimaad qaba",
+        "diseasedCaption": "Beer khamrigu waxyeelleeyay",
         "guide": "1. Hordhac iyo Macnaha — Beerka\n• Beerku waa xubin muhiim ah oo burburiya cuntada, nadiifiya sunta, dheellitira sonkorta dhiiggaa, kanaas soo saara borotiin muhiim ah.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Cabitaanka khamriga oo la badiyo, fayraska cagaarshowga (B iyo C) iyo dawooyinka aan dhakhtar qorin ayaa waxyeelleeya beerka.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Cagaarshowga indhaha iyo maqaarka, xanuun ama barar caloosha midig, rabti la'aan, lalabo iyo daal ayaa lagu arkaa.\n\n4. Ka-hortagga\n• Joojinta khamriga gabi ahaanba, qaadashada tallaalka cagaarshowga, wadaagid la'aanta walxaha fiiqan iyo isticmaalka dawo uu dhakhtar qoray.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Jooji khamriga isla markiiba oo raadi daryeel isbitaal oo degdeg ah haddii cagaarshow ama barar caloosha ah soo baxo.",
       },
       "Sidaamu": {
@@ -401,7 +419,7 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "የሰውነት አካላት ንጽጽር",
-    "name": "ኩላሊት (Kidneys — ጤናማ vs በሽታ ያጠቃው)",
+    "name": "ኩላሊት",
     "mode": "comparison",
     "healthyPhoto": "assets/kidney_healthy.png",
     "diseasedPhoto": "assets/kidney_diseased.png",
@@ -415,14 +433,20 @@ const List kOfflineMedicalTopics = [
       },
       "English": {
         "name": "Kidneys (Healthy vs Diseased)",
+        "healthyCaption": "Healthy kidneys",
+        "diseasedCaption": "Diseased kidneys",
         "guide": "1. Introduction & Overview — Kidneys (Healthy vs Diseased)\n• The kidneys filter waste products and excess fluid from the blood into urine while balancing water, electrolytes, and blood pressure.\n\n2. Transmission & Causes\n• Uncontrolled high blood pressure and diabetes are leading causes of kidney damage. Repeated urinary infections, kidney stones, or unprescribed medicines can also harm them.\n\n3. Symptoms & Complications\n• Swelling around eyes, legs, or ankles, urine changes, fatigue, and shortness of breath may occur. Severe decline can cause waste buildup in the blood.\n\n4. Prevention\n• Control blood pressure and blood sugar, drink adequate clean water, reduce excess salt, and take medications only as prescribed.\n\n5. What to Do After Exposure / Diagnosis\n• Get blood, urine, and kidney function tests, follow treatment and diet advice closely, and seek prompt care for swelling or urine changes.",
       },
       "ትግርኛ": {
         "name": "ኩላሊት",
+        "healthyCaption": "ጥዑይ ኩላሊት",
+        "diseasedCaption": "ብሕማም ዝተጎድኡ ኩላሊት",
         "guide": "1. መእተዊን ትርጉምን — ኩላሊት\n• ኩላሊት ካብ ደም ጎሓፍን ትርፍ ፈሳስን ብሽንቲ የውጽእ፡ ሚዛን ማይን ጸቕጢ ደምን ድማ ይሕሉ።\n\n2. መንገዲ ምትሕልላፍን ምኽንያታትን\n• ልዑል ጸቕጢ ደምን ሕማም ሽኮርን እንተዘይተቈጻጸሩ፡ ተደጋጋሚ ረኽሲ ሽንትን እምኒ ኩላሊትን ንኩላሊት ይጎድኡ።\n\n3. ምልክታትን ሳዕቤናትን\n• ሕበጥ ኣብ ዙርያ ዓይኒ፡ እግር ወይ ጨቈር፡ ለውጢ ሽንቲ፡ ድኻምን ሕጽረት ትንፋስን ክርአ ይኽእል።\n\n4. ምክልኻል\n• ጸቕጢ ደምን ሽኮርን ምቍጽጻር፡ እኹል ጽሩይ ማይ ምስታይ፡ ጨው ምንካይን መድሃኒት ብትእዛዝ ሓኪም ጥራይ ምውሳድን።\n\n5. ድሕሪ ምሓዝ እንታይ ክግበር ኣለዎ?\n• መርመራ ደም፡ ሽንትን ኩላሊትን ምግባር፡ ሕበጥ ወይ ለውጢ ሽንቲ ምስ ዝርአ ቀልጢፍካ ሓኪም ምምኽር።",
       },
       "Afaan Oromoo": {
         "name": "Kale'",
+        "healthyCaption": "Kalee fayyaa qabu",
+        "diseasedCaption": "Kalee dhukkubaan miidhame",
         "guide": "1. Seensa fi Maalummaa — Kale'\n• Kaleen xuraa fi dhangala'aa dhiiga keessa jiru fincaaniin baasa; madaallii bishaanii fi dhiibbaa dhiigaa eega.\n\n2. Karaa Daddarbaa fi Sababoota\n• Dhiibbaa dhiigaa ol'aanaa fi dhukkuba sukkaaraa to'achuu dhiisuu, infekshinii fincaanii deddeebi'uu fi dhagaa kalee kalee miidhu.\n\n3. Mallattoolee fi Rakkoolee\n• Dhiita'uu naannoo ijaa, miilaa ykn qurxummii, jijjiiramuu fincaanii, dadhabbii fi hargansuu ciccituu mul'achuu danda'a.\n\n4. Ittisa\n• Dhiibbaa dhiigaa fi sukkaara to'achuu, bishaan qulqulluu gahaa dhuguu, soogidda hir'isuu fi qoricha ajaja ogeessaan qofa fudhachuu.\n\n5. Erga Qabamnee Maal Godhuu Qabna?\n• Qorannoo dhiigaa, fincaanii fi kalee gochuu; dhiita'uun ykn jijjiiramni fincaanii yoo mul'ate dafanii ogeessa fayyaa mariisuu.",
       },
       "Afar": {
@@ -434,6 +458,8 @@ const List kOfflineMedicalTopics = [
       },
       "Somali": {
         "name": "Kelyaha",
+        "healthyCaption": "Kelyo caafimaad qaba",
+        "diseasedCaption": "Kelyo cudurku waxyeelleeyay",
         "guide": "1. Hordhac iyo Macnaha — Kelyaha\n• Kelyuhu waxay ka sifayaan dhiigga wasakhda iyo dareeraha ziadka ah iyagoo u marinaya kaadida, waxayna ilaaliyaan dheelitirka biyaha iyo cadaadiska dhiigga.\n\n2. Sida uu u Gudbo iyo Sababaha\n• Dhiig-karka aan la xakamayn iyo macaanka, caabuqa kaadida ee soo noqnoqda iyo dhagaxa kelyaha ayaa waxyeelleeya kelyaha.\n\n3. Calaamadaha iyo Dhibaatooyinka\n• Barar ku yimaadda indhaha agagaarkooda, lugaha ama anqawga, isbeddelka kaadida, daal iyo neefsasho gaaban ayaa dhici kara.\n\n4. Ka-hortagga\n• Xakamaynta dhiig-karka iyo sonkorta, cabbitaanka biyo nadiif ah oo ku filan, yaraynta cusbo iyo qaadashada dawo uu dhakhtar qoray.\n\n5. Maxaa la Sameeyaa Marka la Qaado?\n• Samee baaritaanka dhiigga, kaadida iyo kelyaha; raadi daryeel degdeg ah haddii barar ama isbeddel kaadi ah yimaado.",
       },
       "Sidaamu": {
@@ -496,11 +522,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "በሲጋራ ምክንያት የሚመጡ በሽታዎች",
-    "name": "የሲጋራ ጉዳቶች (Smoking-Related Diseases)",
+    "name": "የሲጋራ ጉዳቶች",
     "mode": "single",
     "photo": "assets/Smoking-Related Diseases.png",
-    "photoCaption": "የሲጋራ ማጨስ በሰውነት ላይ የሚያስከትለው ጉዳት (Smoking-Related Diseases)",
-    "guide": "1. መግቢያና ምንነት\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ (second-hand smoke) በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
+    "photoCaption": "የሲጋራ ማጨስ በሰውነት ላይ የሚያስከትለው ጉዳት",
+    "guide": "1. መግቢያና ምንነት\n• ሲጋራ ማጨስ ኒኮቲንን ጨምሮ በሺዎች የሚቆጠሩ መርዛማና ካንሰር አምጪ ኬሚካሎችን ወደ ሰውነት ያስገባል፣ የሳንባን፣ የልብንና የደም ስሮችን ጤንነት ይጎዳል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቀጥተኛ የሲጋራ ወይም የትምባሆ ማጨስ ዋነኛ ምክንያት ነው። በሌሎች ሰዎች የሚጨስ ጭስን መተንፈስ  በህጻናትና በነፍሰ ጡር ላይ ከባድ ጉዳት ያስከትላል።\n\n3. ምልክቶችና ችግሮች\n• የማያቋርጥ ሳል፣ የትንፋሽ ማጠር፣ የአቅም ማነስ፣ የደረት ህመም እና የአፍ/የጥርስ ችግሮች ይታያሉ። ለረጅም ጊዜ ማጨስ የሳንባ በሽታ፣ የልብ ድካም፣ ስትሮክ እና ካንሰር ያስከትላል።\n\n4. መከላከያ\n• ሲጋራ ወይም ትምባሆ አለመጠቀም እና ቤትንና የስራ ቦታን ከጭስ ነጻ ማድረግ። ስለ ሲጋራ ጉዳት ማስተማርና ጤናማ ልምድ ማበረታታት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ሲጋራን ሙሉ በሙሉ ማቆም — በማንኛውም እድሜ ማቆም ለጤና ትልቅ ጥቅም አለው። የሳንባ፣ የደም ግፊትና የልብ ምርመራ ማድረግ።",
     "translations": {
       "አማርኛ": {
         "name": "የሲጋራ ጉዳቶች (Smoking-Related Diseases)",
@@ -588,7 +614,7 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "በመጠጥ (አልኮል) ምክንያት የሚመጡ በሽታዎች",
-    "name": "የአልኮል / የመጠጥ ጉዳቶች (Alcohol-Related Diseases)",
+    "name": "የአልኮል ጉዳቶች",
     "mode": "single",
     "photo": "assets/Alcohol-Related Diseases.png",
     "photoCaption":
@@ -681,11 +707,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች",
-    "name": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs)",
+    "name": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች",
     "mode": "single",
     "photo": "assets/STI.png",
-    "photoCaption": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች ጉዳቶችና ጥንቃቄ (STIs)",
-    "guide": "1. መግቢያና ምንነት\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs) በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን (partner) ማሳከም።",
+    "photoCaption": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች ጉዳቶችና ጥንቃቄ",
+    "guide": "1. መግቢያና ምንነት\n• በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች  በዋናነት ጥንቃቄ በጎደለው የግብረ ሥጋ ግንኙነት ከሰው ወደ ሰው የሚተላለፉ ኢንፌክሽኖች ናቸው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ያለ ኮንዶም የሚደረግ የግብረ ሥጋ ግንኙነት፣ ብዙ አጋሮች መኖር እና የምርመራ እጥረት ዋና ምክንያቶች ናቸው። በደም ወይም ከእናት ወደ ልጅም ሊተላለፉ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ያልተለመደ የብልት ፈሳሽ፣ የሽንት ማቃጠል ወይም ህመም፣ ቁስለት/ሽፍታ/ማሳከክ ወይም የታችኛው ሆድ ህመም ሊታይ ይችላል፤ ብዙ ጊዜ ምልክት ሳይታይም ሊቆይ ይችላል።\n\n4. መከላከያ\n• ኮንዶምን በትክክልና አዘውትሮ መጠቀም፣ በአንድ ታማኝ አጋር መወሰን እና ምርመራና ተገቢ ክትባቶችን መጠቀም።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ራስን በራስ ያልተረጋገጠ መድኃኒት አለመውሰድ፤ ወደ ጤና ተቋም ሄዶ ምርመራና ህክምና ማግኘት እና የቅርብ አጋርን  ማሳከም።",
     "translations": {
       "አማርኛ": {
         "name": "በግብረ ሥጋ ግንኙነት የሚተላለፉ በሽታዎች (STIs)",
@@ -772,11 +798,51 @@ const List kOfflineMedicalTopics = [
     },
   },
   {
+    "category": "የኤችአይቪ እና ኤድስ ትምህርት",
+    "name": "ኤችአይቪ እና ኤድስ",
+    "mode": "single",
+    "photo": "assets/hiv_aids.png",
+    "photoCaption": "ስለ ኤችአይቪ እና ኤድስ ግንዛቤና ድጋፍ",
+    "guide": "1. ምንነት\n• ኤችአይቪ የሰውነትን የመከላከያ ስርዓት የሚያጠቃ ቫይረስ ነው። ኤድስ ኤችአይቪ ሳይታከም ሲቆይ ሊደርስ የሚችል ከባድ ደረጃ ነው፤ ሁለቱ አንድ አይደሉም። መድኃኒት ቫይረሱን ይቆጣጠራል፣ ግን ሙሉ በሙሉ የሚያጠፋ መድኃኒት አሁን የለም።\n\n2. የሚተላለፍበት መንገድ\n• በደም፣ በዘር ፈሳሽ፣ በሴት ብልትና በፊንጢጣ ፈሳሽ፣ እንዲሁም በጡት ወተት ሊተላለፍ ይችላል። ያለ መከላከያ ወሲባዊ ግንኙነት፣ መርፌ መጋራት፣ ያልተመረመረ ደም መውሰድ፣ ወይም ከእናት ወደ ልጅ በእርግዝና፣ በወሊድና በጡት ማጥባት ጊዜ ሊተላለፍ ይችላል።\n• በመጨባበጥ፣ በማቀፍ፣ ምግብ ወይም መጸዳጃ ቤት በመጋራት፣ ወይም በትንኝ አይተላለፍም።\n\n3. ምልክቶችና ምርመራ\n• ትኩሳት፣ ድካም ወይም የጉሮሮ ህመም ሊኖር ይችላል፤ ምልክት ሳይኖርም ለረጅም ጊዜ ሊቆይ ይችላል። ምልክት ብቻ ኤችአይቪን አያረጋግጥም፤ ምርመራ ብቻ ያረጋግጣል።\n\n4. መከላከያ\n• ኮንዶም ይጠቀሙ፣ መርፌ አይጋሩ፣ የደም ደህንነቱ መረጋገጡን ያረጋግጡ፣ እና ስለ ቅድመ መከላከያ መድኃኒት ከጤና ባለሙያ ጋር ይወያዩ። ሊያጋልጥ የሚችል ነገር ከተፈጠረ፣ ከተጋላጭነት በኋላ የሚሰጠውን መከላከያ ሕክምና ለማግኘት በ72 ሰዓት ውስጥ ወደ ጤና ተቋም ይሂዱ።\n\n5. ሕክምናና ቀጣይ እርምጃ\n• ቫይረሱን የሚቆጣጠር መድኃኒት በየቀኑ በባለሙያ መመሪያ ይውሰዱ፤ አታቋርጡ እና የክትትል ምርመራ ያድርጉ። በሕክምና ክትትል የቫይረሱ መጠን በተደጋጋሚ ምርመራ የማይታይ ደረጃ ላይ ከቆየ፣ በወሲባዊ ግንኙነት አይተላለፍም። ለምርመራ፣ ለሕክምና ወይም ከተጋላጭነት በኋላ እርዳታ ወደ ጤና ተቋም ይሂዱ፤ የታካሚዎችን ግላዊነት ያክብሩ።",
+    "translations": {
+      "English": {
+        "category": "HIV and AIDS education",
+        "name": "HIV and AIDS",
+        "photoCaption": "HIV and AIDS awareness and support",
+        "guide": "1. What HIV and AIDS Mean\n• HIV is a virus that attacks the immune system. AIDS is the most advanced stage of HIV infection when it is untreated; they are not the same thing. Treatment can control HIV, but there is currently no cure.\n\n2. How HIV Is Transmitted\n• HIV can pass through blood, semen, vaginal fluids, rectal fluids, and breast milk. Transmission can occur through sex without effective protection, sharing needles or syringes, unscreened blood, and from parent to child during pregnancy, birth, or breastfeeding.\n• HIV is not spread by hugging, handshakes, sharing food or toilets, or mosquito bites.\n\n3. Symptoms and Testing\n• Some people have a short illness with fever or fatigue, while many have no symptoms for years. Symptoms cannot confirm HIV; only a test can.\n\n4. Prevention\n• Use condoms, do not share needles, make sure blood is screened, and ask a health professional about pre-exposure prevention medicine (PrEP). If a possible exposure occurs, seek post-exposure prevention medicine (PEP) urgently and within 72 hours.\n\n5. Treatment and Next Steps\n• Take HIV treatment every day as prescribed and attend follow-up tests; do not stop treatment without a clinician. When treatment keeps the viral load undetectable, confirmed by regular testing, HIV is not transmitted through sex. Visit a health facility for testing, treatment, or help after a possible exposure, and respect patients' privacy.",
+      },
+      "ትግርኛ": {
+        "category": "ትምህርቲ ኤችኣይቪን ኤድስን",
+        "name": "ኤችኣይቪን ኤድስን",
+        "photoCaption": "ትምህርቲን ደገፍን ኤችኣይቪን ኤድስን",
+        "guide": "1. ትርጉም ኤችኣይቪን ኤድስን\n• ኤችኣይቪ ንስርዓት ምክልኻል ሰብነት ዝጎድእ ቫይረስ እዩ። ኤድስ ኤችኣይቪ ከይተሓከመ እንተጸኒሑ ዝመጽእ ዝለዓለ ደረጃ ሕማም እዩ፤ ክልቲኦም ሓደ ኣይኮኑን። ሕክምና ነቲ ቫይረስ ይቆጻጸሮ፣ ግን ንምሉእ ብምሉእ ዘጥፍእ መድሃኒት ኣይተረኽበን።\n\n2. ኣገባብ ምትሕልላፍ\n• ኤችኣይቪ ብደም፣ ብፈሳሲ ዘርኢ፣ ብፈሳሲ ብልዕቲ፣ ብፈሳሲ መቐመጫን ብጸባ ኣደን ክመሓላለፍ ይኽእል። ብዘይ ውጽኢታዊ ምክልኻል ዝግበር ጾታዊ ርክብ፣ መርፍእ ምክፋል፣ ዘይተመርመረ ደም፣ ወይ ካብ ወላዲ ናብ ቆልዓ ኣብ ግዜ ጥንሲ፣ ሕርሲ ወይ ምጥባው ክመሓላለፍ ይኽእል።\n• ብምሕቋፍ፣ ብምስላም፣ ምግቢ ወይ ሽቓቕ ብምክፋል፣ ወይ ብትንኝ ኣይመሓላለፍን።\n\n3. ምልክታትን ምርመራን\n• ረስኒ፣ ድኻም ወይ ቃንዛ ጎሮሮ ክህሉ ይኽእል፤ ብዙሓት ሰባት ንነዊሕ ግዜ ምልክት የብሎምን። ምልክታት ኤችኣይቪ ኣየረጋግጹን፤ ምርመራ ጥራይ የረጋግጽ።\n\n4. ምክልኻል\n• ኮንዶም ተጠቐም፣ መርፍእ ኣይትካፈል፣ ደም ከምዝተመርመረ ኣረጋግጽ፣ ከምኡውን ቅድሚ ምግላጽ ዝወሃብ መከላኸሊ መድሃኒት ብዛዕባ ምስ በዓል ሞያ ተዛረብ። ምግላጽ እንተጋጢሙ፣ ድሕሪ ምግላጽ ዝወሃብ መከላኸሊ ሕክምና ንምርካብ ብቕልጡፍን ኣብ ውሽጢ 72 ሰዓትን ናብ ትካል ጥዕና ኪድ።\n\n5. ሕክምናን ቀጻሊ ስጉምትን\n• መድሃኒት ቁጽጽር ቫይረስ ብመምርሒ ሓኪም መዓልታዊ ውሰድ፣ ኣይተቋርጽ፣ ናይ ክትትል ምርመራ ኣካይድ። ብተደጋጋሚ ምርመራ መጠን ቫይረስ ዘይርአ ኮይኑ እንተጸኒሑ፣ ብጾታዊ ርክብ ኣይመሓላለፍን። ንምርመራ፣ ሕክምና ወይ ሓገዝ ናብ ትካል ጥዕና ኪድ፤ ምስጢርን ክብርን ተሓከምቲ ሓሉ።",
+      },
+      "Afaan Oromoo": {
+        "category": "Barnoota HIV fi AIDS",
+        "name": "HIV fi AIDS",
+        "photoCaption": "Barnoota fi deeggarsa HIV fi AIDS",
+        "guide": "1. HIV fi AIDS jechuun maal?\n• HIV vaayirasii sirna ittisa qaamaa miidhu dha. AIDS sadarkaa dhukkubichaa cimaa HIV yaalamuu dhabee yeroo dheeraa turetti uumamu dha; lamaan isaanii tokko miti. Qorichi HIV to'ata, garuu ammaaf qorichi guutumaan guutuutti balleessu hin jiru.\n\n2. Karaa ittiin daddarbu\n• HIV dhiiga, sanyii dhiiraa, dhangala'aa qaama saalaa dubartii, dhangala'aa qaama saalaa duubaa fi aannaan harmaatiin daddarbuu danda'a. Saalqunnamtii ittisa gahaa hin qabne, lilmoo qooddachuu, dhiiga hin qoramne fudhachuu, akkasumas haadha irraa gara daa'imaatti yeroo ulfaa, da'umsaa ykn hoosisuu daddarbuu danda'a.\n• Wal-hammatanii, harka walqabanii, nyaata ykn mana fincaanii qooddachuun yookaan bookee busaan hin daddarbu.\n\n3. Mallattoolee fi qorannoo\n• Ho'inni qaamaa, dadhabbii ykn dhukkubbiin qoonqoo uumamuu danda'a; namoonni baay'een waggootaaf mallattoo hin qabaatan. Mallattoon qofti HIV hin mirkaneessu; qorannoon qofa mirkaneessa.\n\n4. Ittisa\n• Koondomii fayyadami, lilmoo hin qoodin, dhiigni qoramuu isaa mirkaneessi, qoricha ittisa duraa (PrEP) ilaalchisee ogeessa fayyaa gaafadhu. Saaxilamni uumame yoo ta'e, qoricha ittisa saaxilamummaa booda (PEP) argachuuf hatattamaan, sa'aatii 72 keessatti gara dhaabbata fayyaa deemi.\n\n5. Yaala fi tarkaanfii itti aanu\n• Qoricha HIV to'atu akka ogeessi ajajetti guyyaa guyyaan fudhadhu, hin dhaabin, qorannoo hordoffii taasisi. Qorannoon irra deddeebi'amee yoo baay'inni vaayirasii hin mul'anne mirkaneesse, HIV saalqunnamtiidhaan hin darbu. Qorannoo, yaala ykn gargaarsa saaxilamummaa booda argachuuf gara dhaabbata fayyaa deemi; iccitii namoota dhukkubsatanii eegi.",
+      },
+      "Afar": {
+        "category": "HIV Kee AIDSih Baritto",
+        "name": "HIV Kee AIDS",
+        "photoCaption": "HIV Kee AIDSih baritto kee qokol",
+        "guide": "1. HIV Kee AIDS Maali?\n• HIV cawwi kinni, gersi kee cawwi kee meqe gersi geysi. AIDS HIV dawa ma geyin waqdi umaane xiqso yan gersi kinni; wohin seecaan hinnay. Dawa HIV gersi xiqso gersi madaali, laakin dawa hinnay.\n\n2. Geytimta Karaa\n• HIV dhiig, gersi cawwi, gersi leemah cawwi, kee annah uwwayti fanah geyta. Koondomi hinne gersi gexot, ma'adaali gersi qoodim, madaali hinne dhiig kee annah fanah uwwayti gersi geyta.\n• Qokol, gersi, qunxo qoodim kee cawwi gersi hin geyta.\n\n3. Malaalah Kee Madaali\n• Xoxxoh, gersi kee cawwi xiqso malaal yakkal, laakin gersi qansar fanah malaalah hinnay. Malaalah kaxxa kee HIV hin geyta; madaali qofa geyta.\n\n4. Waariso\n• Koondomi meqe waqdi, ma'adaali qoodim, dhiig meqe madaali, kee daktari kee HIV waaris dawa fanah warsiy. Gersi gexot gersi geyte way, 72 saaqat addat cawwi buxa gex kee PEP dawa gey.\n\n5. Dawa Kee Gexsi\n• HIV dawa daktari amrih waqdi kulli ayro uqbi, dawa hin taqri, madaali kee daktari qokol gey. Dawa waqdi kee madaali kee HIV gersi qansar hin geyta; gersi leemah gexot HIV ma geyta. Madaali, dawa kee cawwi fanah daktari buxa gex; cawwi kaxxa kee gersi taqab gey.",
+      },
+      "Somali": {
+        "category": "Waxbarashada HIV iyo AIDS",
+        "name": "HIV iyo AIDS",
+        "photoCaption": "Wacyigelinta iyo taageerada HIV iyo AIDS",
+        "guide": "1. Waa maxay HIV iyo AIDS?\n• HIV waa fayras weerara hab-dhiska difaaca jirka. AIDS waa heerka ugu dambeeya ee HIV aan la daawayn; isku mid ma aha. Daawadu way xakamayn kartaa HIV, balse hadda ma jiro dawo gebi ahaanba baabi'isa.\n\n2. Sida uu u Gudbo\n• HIV wuxuu ku gudbi karaa dhiigga, shahwada, dheecaanka siilka, dheecaanka malawadka iyo caanaha naaska. Wuxuu ku gudbi karaa galmo aan si wax ku ool ah looga hortagin, irbado la wadaago, dhiig aan la baarin, iyo hooyada oo u gudbisa ilmaha xilliga uurka, dhalmada ama naasnuujinta.\n• Kuma gudbo salaanta, isku duubista, wadaagista cuntada ama musqusha, ama qaniinyada kaneecada.\n\n3. Calaamadaha iyo Baaritaanka\n• Qandho, daal ama cune-xanuun ayaa dhici kara, laakiin dad badan calaamado ma yeeshaan muddo dheer. Calaamado keliya laguma xaqiijin karo HIV; baaritaan ayaa xaqiijiya.\n\n4. Ka-hortagga\n• Isticmaal kondhom, ha wadaagin irbado, hubi in dhiigga la baaray, oo kala hadal xirfadle caafimaad daawada ka-hortagga ka hor soo-gaadhista (PrEP). Haddii aad u malaynayso inaad la kulantay fayraska, si degdeg ah u raadi daawada ka-hortagga ka dib soo-gaadhista (PEP), ugu dambayn 72 saacadood gudahood.\n\n5. Daaweynta iyo Tallaabada Xigta\n• Daawada HIV u qaado maalin kasta sida laguu qoray, hana joojin adigoon la tashan xirfadle caafimaad; tag baaritaannada dabagalka. Marka baaritaanno joogto ahi xaqiijiyaan in heerka fayrasku aanu muuqan, HIV galmo kuma gudbo. U tag xarun caafimaad si laguu baaro, laguugu daweeyo ama laguu caawiyo ka dib soo-gaadhis; ilaali asturnaanta bukaanka.",
+      },
+    },
+  },
+  {
     "category": "ተላላፊ ኢንፌክሽን እና ትኩሳት",
-    "name": "ትኩሳት እና ኢንፌክሽን (Fever & Infection)",
+    "name": "ትኩሳት እና ኢንፌክሽን",
     "mode": "single",
     "photo": "assets/fever & Infection.png",
-    "photoCaption": "ትኩሳት እና ኢንፌክሽን ምልክቶችና ጥንቃቄ (Fever & Infection)",
+    "photoCaption": "ትኩሳት እና ኢንፌክሽን ምልክቶችና ጥንቃቄ",
     "guide": "1. መግቢያና ምንነት\n• ትኩሳት የሰውነት ሙቀት ከመደበኛው መጠን ከፍ ማለት ሲሆን ብዙውን ጊዜ ሰውነት ከቫይረስ፣ ከባክቴሪያ ወይም ከሌላ ኢንፌክሽን ጋር እየታገለ መሆኑን ያሳያል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የመተንፈሻ ኢንፌክሽን፣ ወባ፣ የተበከለ ውሃ ወይም ምግብ የሚያስከትሉ የሆድ ኢንፌክሽኖች፣ የሽንትና የቁስል ኢንፌክሽኖች ምክንያት ሊሆኑ ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• የሙቀት መጨመር፣ ብርድ ብርድ ማለት ወይም መንቀጥቀጥ፣ ራስ ምታት፣ የሰውነት ህመም፣ ድካምና ላብ ይታያሉ። ካልታከመ የውሃ መሟጠጥ ወይም ከባድ ኢንፌክሽን ሊያስከትል ይችላል።\n\n4. መከላከያ\n• እጅን በሳሙናና በውሃ መታጠብ፣ ንጹሕ ውሃ መጠጣት፣ ምግብን በደንብ ማብሰል፣ የወባ መከላከያ መጠቀም እና ክትባቶችን በወቅቱ መውሰድ።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በቂ ውሃና ፈሳሽ መውሰድና እረፍት ማድረግ። በጣም ከፍተኛ ወይም የቆየ ትኩሳት፣ ከባድ ራስ ምታት፣ የአንገት ጥብደት፣ ማስታወክ ወይም የትንፋሽ ማጠር ካለ ወዲያውኑ ወደ ሆስፒታል መሄድ።",
     "translations": {
       "አማርኛ": {
@@ -865,11 +931,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "ሥር የሰደድ የደም ሥር በሽታ",
-    "name": "የደም ግፊት (Hypertension)",
+    "name": "የደም ግፊት",
     "mode": "single",
     "photo": "assets/Hypertension.png",
-    "photoCaption": "ከፍተኛ የደም ግፊት እና መከላከያ (Hypertension)",
-    "guide": "1. መግቢያና ምንነት\n• የደም ግፊት (Hypertension) ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
+    "photoCaption": "ከፍተኛ የደም ግፊት እና መከላከያ",
+    "guide": "1. መግቢያና ምንነት\n• የደም ግፊት  ደም በደም ስሮች ውስጥ የሚያሳልፈው ግፊት ለረጅም ጊዜ ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ሲሆን በየጊዜው መለካት በጣም አስፈላጊ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ከፍተኛ የጨው አጠቃቀም፣ የአካል እንቅስቃሴ ማነስ፣ ከመጠን በላይ ውፍረት፣ ጭንቀት፣ ሲጋራና አልኮል እንዲሁም እድሜና የቤተሰብ ታሪክ ተጽዕኖ አላቸው።\n\n3. ምልክቶችና ችግሮች\n• ብዙ ጊዜ ምንም ምልክት ሳያሳይ ሊቆይ ይችላል፤ ግፊቱ በጣም ከፍ ሲል ራስ ምታት፣ ማዞር፣ የእይታ መደበዝ ወይም የደረት ህመም ሊታይ ይችላል። ካልተቆጣጠሩ ስትሮክ፣ የልብ ድካምና የኩላሊት ጉዳት ያስከትላል።\n\n4. መከላከያ\n• ጨውና ጨዋማ/የተቀነባበሩ ምግቦችን መቀነስ፣ አትክልትና ፍራፍሬ ማብዛት፣ የአካል እንቅስቃሴ ማድረግ፣ ሲጋራና አልኮል ማስወገድ እና የደም ግፊትን መለካት።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• በሐኪም የታዘዙ መድኃኒቶችን በየቀኑ በትክክል መውሰድ (ያለሐኪም አለማቋረጥ)። ከባድ ራስ ምታት፣ የደረት ህመም ወይም የአካል ድክመት ካለ አስቸኳይ እርዳታ ማግኘት።",
     "translations": {
       "አማርኛ": {
         "name": "የደም ግፊት (Hypertension)",
@@ -957,11 +1023,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "ሥር የሰደድ የሜታቦሊዝም በሽታ",
-    "name": "የስኳር በሽታ (Diabetes Mellitus)",
+    "name": "የስኳር በሽታ",
     "mode": "single",
     "photo": "assets/diabetes.png",
-    "photoCaption": "የስኳር በሽታ ምልክቶችና ቁጥጥር (Diabetes Mellitus)",
-    "guide": "1. መግቢያና ምንነት\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለType 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በType 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
+    "photoCaption": "የስኳር በሽታ ምልክቶችና ቁጥጥር",
+    "guide": "1. መግቢያና ምንነት\n• የስኳር በሽታ ሰውነት በቂ ኢንሱሊን ባለማምረቱ ወይም በአግባቡ ባለመጠቀሙ በደም ውስጥ ያለ የስኳር (ግሉኮስ) መጠን ከፍ ብሎ የሚቆይበት ሥር የሰደድ ሁኔታ ነው።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የቤተሰብ ታሪክ፣ ከመጠን በላይ ክብደት፣ የአካል እንቅስቃሴ ማነስና የአመጋገብ ልማድ ለዓይነት 2 ስኳር በሽታ ተጋላጭነትን ይጨምራሉ። በዓይነት 1 እና በእርግዝና ወቅትም ሊከሰት ይችላል።\n\n3. ምልክቶችና ችግሮች\n• የውሃ ጥማት መብዛት፣ ተደጋጋሚ ሽንት፣ ከፍተኛ ረሃብ ወይም ክብደት መቀነስ፣ ድካም፣ የእይታ መቀነስ እና ቁስል በቶሎ አለመዳን ይታያሉ። ካልተቆጣጠሩ በዓይን፣ በኩላሊት፣ በነርቭና በልብ ላይ ጉዳት ያደርሳል።\n\n4. መከላከያ\n• ጤናማ ክብደት መጠበቅ፣ አዘውትሮ የአካል እንቅስቃሴ ማድረግ፣ ስኳርና የተጣሩ ምግቦችን መቀነስ፣ የተመጣጠነ ምግብ መመገብ እና የደም ስኳር መመርመር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• የታዘዙ መድኃኒቶችን ወይም ኢንሱሊንን በሐኪም መመሪያ መውሰድ፣ የደም ስኳርን መቆጣጠር፣ የእግር ንጽህና ማድረግ እና የስኳር መጠን በጣም ሲለዋወጥ ፈጣን እርዳታ ማግኘት።",
     "translations": {
       "አማርኛ": {
         "name": "የስኳር በሽታ (Diabetes Mellitus)",
@@ -1049,10 +1115,10 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "ድንገተኛ የነርቭና የጭንቅላት ሁኔታ",
-    "name": "የጭንቅላት ደም መፍሰስ (Brain Bleed / Hemorrhage)",
+    "name": "የጭንቅላት ደም መፍሰስ",
     "mode": "single",
     "photo": "assets/Brain Bleed.png",
-    "photoCaption": "የጭንቅላት ደም መፍሰስ እና የድንገተኛ ምልክቶች (Brain Bleed / Hemorrhage)",
+    "photoCaption": "የጭንቅላት ደም መፍሰስ እና የድንገተኛ ምልክቶች",
     "guide": "1. መግቢያና ምንነት\n• የጭንቅላት ደም መፍሰስ በጭንቅላት ውስጥ ያለ የደም ስር በመፈንዳቱ ደም ወደ አንጎል ወይም በዙሪያው የሚፈስበት ከባድ ድንገተኛ ሁኔታ ሲሆን ፈጣን የሆስፒታል ህክምና ያስፈልገዋል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• ቁጥጥር ያልተደረገለት ከፍተኛ የደም ግፊት ዋነኛ ምክንያት ሊሆን ይችላል። የጭንቅላት አደጋ/ውድቀት፣ የደም ስር ድክመት እና ደም የሚያቀጥኑ መድኃኒቶች ሌሎች ምክንያቶች ናቸው።\n\n3. ምልክቶችና ችግሮች\n• ድንገተኛና ከባድ ራስ ምታት፣ ማስታወክ፣ የፊት/የእጅ ወይም የእግር ድንገተኛ ድክመት/መዛል፣ የንግግር ወይም የእይታ ችግር፣ መናወጥ ወይም ራስን መሳት ይታያሉ።\n\n4. መከላከያ\n• የደም ግፊትን በየጊዜው መቆጣጠር፣ ሲጋራና ከመጠን ያለፈ አልኮል ማስወገድ፣ የደህንነት ቀበቶ/የራስ ቆብ መጠቀም እና የመውደቅ አደጋዎችን መከላከል።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ጊዜ ሳያጠፉ ወዲያውኑ ወደ ሆስፒታል ይውሰዱ፤ ታማሚውን ብቻውን አይተዉ። ያለሐኪም ትዕዛዝ መድኃኒት ወይም ምግብ/ውሃ በግዳጅ አያስገቡ።",
     "translations": {
       "አማርኛ": {
@@ -1141,11 +1207,11 @@ const List kOfflineMedicalTopics = [
   },
   {
     "category": "ድንገተኛ የልብ ሁኔታ",
-    "name": "የልብ ስራ ማቆም (Cardiac Arrest)",
+    "name": "የልብ ስራ ማቆም",
     "mode": "single",
     "photo": "assets/cardiac-arrest.png",
-    "photoCaption": "የልብ ስራ ማቆም እና አስቸኳይ እርዳታ (Cardiac Arrest)",
-    "guide": "1. መግቢያና ምንነት\n• የልብ ስራ ማቆም (Cardiac Arrest) የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የCPR የመጀመሪያ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የCPR የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
+    "photoCaption": "የልብ ስራ ማቆም እና አስቸኳይ እርዳታ",
+    "guide": "1. መግቢያና ምንነት\n• የልብ ስራ ማቆም  የልብ የኤሌክትሪክ ስርዓት በድንገት በመቋረጡ ልብ ደም የመርገጥ ስራውን የሚያቆምበት እጅግ አስቸኳይ ሁኔታ ሲሆን ፈጣን እርዳታ ህይወት ያድናል።\n\n2. የሚተላለፍበት መንገድና ምክንያት\n• የልብ የደም ስር በሽታ/የልብ ድካም እና ከባድ የልብ ምት መዛባት ዋነኛ ምክንያቶች ናቸው። የልብ ጡንቻ ድክመት፣ ከባድ የትንፋሽ እጥረት ወይም አደጋ ሊያስከትሉት ይችላሉ።\n\n3. ምልክቶችና ችግሮች\n• ድንገት ራስን መሳትና ምላሽ አለመስጠት፣ መደበኛ አተነፋፈስ መቋረጥ እና የልብ ምት አለመኖር በፍጥነት ይታያሉ። በጥቂት ደቂቃዎች ውስጥ እርዳታ ካላገኘ ለሞት ይዳርጋል።\n\n4. መከላከያ\n• የደም ግፊትን፣ የስኳርንና የኮሌስትሮል መጠንን መቆጣጠር፤ ሲጋራ ማቆም፣ ጤናማ አመጋገብና ስፖርት መከተል እና የድንገተኛ የልብና የመተንፈሻ እርዳታ ክህሎት መማር።\n\n5. ከተያዙ በኋላ ምን ይደረጋል?\n• ወዲያውኑ የድንገተኛ ሕክምና እርዳታ ይጥሩ። ሰውየው ምላሽ የማይሰጥና በትክክል የማይተነፍስ ከሆነ የደረት መጭመቂያ በፍጥነት ይጀምሩ እና ወደ ሆስፒታል ያድርሱ።",
     "translations": {
       "አማርኛ": {
         "name": "የልብ ስራ ማቆም (Cardiac Arrest)",
@@ -1233,48 +1299,10 @@ const List kOfflineMedicalTopics = [
   },
 ];
 
-String _afarOrDefault(
-  Map<dynamic, dynamic> topic,
-  String lang,
-  String field,
-  String fallback,
-) {
-  if (lang == 'Afar') {
-    final trans = topic['translations'];
-    if (trans is Map && trans['Afar'] is Map) {
-      final val = trans['Afar'][field];
-      if (val != null && val.toString().trim().isNotEmpty) {
-        return val.toString();
-      }
-    }
-  }
-  return fallback;
-}
-
-String _langText(
-  Map<dynamic, dynamic> topic,
-  String lang,
-  String key,
-  String fallback,
-) {
-  final trans = topic['translations'];
-  if (trans is Map) {
-    final langMap = trans[lang];
-    if (langMap is Map &&
-        langMap[key] != null &&
-        langMap[key].toString().trim().isNotEmpty) {
-      return langMap[key].toString();
-    }
-  }
-  return fallback;
-}
-
 enum _ScreenTier { compactPhone, mediumScreen, wideDesktop }
 
 class ClinicalChatScreen extends StatefulWidget {
-  const ClinicalChatScreen({super.key, required this.user});
-
-  final User user;
+  const ClinicalChatScreen({super.key});
 
   @override
   State<ClinicalChatScreen> createState() => _ClinicalChatScreenState();
@@ -1286,52 +1314,50 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   final List _messages = [];
   final List _chatHistory = [];
-  Future<void> _historyWriteQueue = Future<void>.value();
   String? _currentSessionId;
   bool _isLoading = false;
-  bool _isHistoryLoading = true;
-  bool _historySyncWarningShown = false;
+  bool _hasConsentedToExternalAI = false;
   int _selectedOfflineIndex = 0;
+  String _selectedAppLang = 'አማርኛ';
   String _selectedHandbookLang = 'አማርኛ';
-  static const List<String> _kHandbookLanguages = [
-    'አማርኛ',
-    'English',
-    'ትግርኛ',
-    'Afaan Oromoo',
-    'Afar',
-    'Somali',
-    'Sidaamu',
-    'Afoo Wolaytta',
-    'ጉራጊኛ',
-    'Hadiyya',
-    'Gaammotho',
-    'Kambaatissata',
-    'Gede\'uffa',
-    'ስልጥኛ',
-    'Kafi Noono',
-    'Dha-Anywaa',
-    'Thok Naath',
-    'በርታኛ',
-    'ጉሙዝኛ',
-    'ሀረሪኛ',
-  ];
+  static const List<String> _kHandbookLanguages = AppLanguages.names;
+  static const String _legacyLanguagePreferenceKey = 'misrak_chora_language';
+  static const String _appLanguagePreferenceKey = 'misrak_chora_app_language';
+  static const String _handbookLanguagePreferenceKey =
+      'misrak_chora_handbook_language';
+
+  String _ui(String key) => AppLanguages.label(_selectedAppLang, key);
+
+  String _guideUi(String key) => AppLanguages.label(_selectedHandbookLang, key);
 
   String _getLocalizedHandbookField(Map item, String field) {
     final baseVal = (item[field] ?? '').toString();
-    final translations = item['translations'];
-    if (translations is Map) {
-      final langMap = translations[_selectedHandbookLang];
-      if (langMap is Map) {
-        final localized = (langMap[field] ?? '').toString().trim();
-        if (localized.isNotEmpty) {
-          return localized;
+    var localizedValue = baseVal;
+    if (_selectedHandbookLang != 'አማርኛ') {
+      final translations = item['translations'];
+      var translation = '';
+      if (translations is Map) {
+        final langMap = translations[_selectedHandbookLang];
+        if (langMap is Map) {
+          translation = (langMap[field] ?? '').toString().trim();
         }
       }
+      if (translation.isEmpty) {
+        if (baseVal.trim().isEmpty) return '';
+        return _guideUi('translation_unavailable');
+      }
+      localizedValue = translation;
     }
-    if (_selectedHandbookLang == 'አማርኛ') {
-      return baseVal;
+
+    if (field == 'guide') {
+      final topicName = (item['name'] ?? '').toString();
+      return expandOfflineGuide(
+        topicName: topicName,
+        language: _selectedHandbookLang,
+        guide: localizedValue,
+      );
     }
-    return baseVal;
+    return localizedValue;
   }
 
   String _activeView = 'chat';
@@ -1342,15 +1368,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   final List _icd11Suggestions = [];
   bool _icd11Loaded = false;
 
-  String get _historyStorageKey =>
-      "misrak_chora_chat_history_v1_${widget.user.uid}";
-  String get _accountInitial {
-    final label = (widget.user.displayName ?? widget.user.email ?? '').trim();
-    return label.isEmpty ? 'G' : label.characters.first.toUpperCase();
-  }
+  static const String _historyStorageKey = "misrak_chora_chat_history_v1";
   final String apiUrl = "https://misrak-chora-backend.onrender.com/api/ask";
-  final String consultationApiBaseUrl =
-      "https://misrak-chora-backend.onrender.com";
   static const String _hospitalLogoPath = "assets/logo.jpg";
   static const String _stethoscopeImagePath = "assets/ICONE.png";
   static const String _userImagePath = "assets/user.png";
@@ -1390,6 +1409,63 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     super.initState();
     _loadSavedChatHistory();
     _loadOfflineIcd11();
+    _loadSelectedLanguages();
+  }
+
+  Future<void> _loadSelectedLanguages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final legacyLanguage = prefs.getString(_legacyLanguagePreferenceKey);
+    final savedAppLanguage = prefs.getString(_appLanguagePreferenceKey);
+    final savedHandbookLanguage = prefs.getString(
+      _handbookLanguagePreferenceKey,
+    );
+    final appLanguage = AppLanguages.names.contains(savedAppLanguage)
+        ? savedAppLanguage!
+        : AppLanguages.names.contains(legacyLanguage)
+        ? legacyLanguage!
+        : 'አማርኛ';
+    final handbookLanguage = AppLanguages.names.contains(savedHandbookLanguage)
+        ? savedHandbookLanguage!
+        : AppLanguages.names.contains(legacyLanguage)
+        ? legacyLanguage!
+        : 'አማርኛ';
+
+    if (mounted) {
+      setState(() {
+        _selectedAppLang = appLanguage;
+        _selectedHandbookLang = handbookLanguage;
+      });
+    }
+  }
+
+  Future<void> _selectAppLanguage(String language) async {
+    setState(() {
+      _selectedAppLang = language;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_appLanguagePreferenceKey, language);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save language preference: $error')),
+      );
+    }
+  }
+
+  Future<void> _selectHandbookLanguage(String language) async {
+    setState(() {
+      _selectedHandbookLang = language;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_handbookLanguagePreferenceKey, language);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save language preference: $error')),
+      );
+    }
   }
 
   @override
@@ -1419,6 +1495,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               "chapter": (row["chapter"] ?? "").toString().trim(),
               "definition": (row["definition"] ?? "").toString().trim(),
               "synonyms": (row["synonyms"] ?? "").toString().trim(),
+              "extra": (row["extra"] ?? "").toString().trim(),
             });
           }
         }
@@ -1489,73 +1566,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   }
 
   String _searchOfflineIcd11(String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) {
-      return "እባክዎ የሚፈልጉትን የICD-11 ኮድ (ለምሳሌ 1A00) ወይም የበሽታ ስም ያስገቡ።";
-    }
-    if (!_icd11Loaded || _icd11Items.isEmpty) {
-      return "የOffline ICD-11 ዳታ (assets/icd11_kb.json) አልተጫነም። እባክዎ pubspec.yaml ውስጥ assets/icd11_kb.json መኖሩን ያረጋግጡ።";
-    }
-
-    final exactCode = [];
-    for (final raw in _icd11Items) {
-      if (raw is Map) {
-        final c = (raw["code"] ?? "").toString().toLowerCase();
-        if (c == q) exactCode.add(raw);
-      }
-    }
-
-    final matches = [];
-    final seenMatch = <String>{};
-    if (exactCode.isNotEmpty) {
-      matches.addAll(exactCode);
-    } else {
-      for (final raw in _icd11Items) {
-        if (raw is Map) {
-          final code = (raw["code"] ?? "").toString().toLowerCase();
-          final name = (raw["name"] ?? "").toString().toLowerCase();
-          final syns = (raw["synonyms"] ?? "").toString().toLowerCase();
-          final chap = (raw["chapter"] ?? "").toString().toLowerCase();
-          if (code == q ||
-              code.startsWith(q) ||
-              name.contains(q) ||
-              syns.contains(q) ||
-              chap.contains(q)) {
-            final mKey =
-                "${(raw is Map ? (raw["code"] ?? "") : "").toString().trim().toLowerCase()}|${(raw is Map ? (raw["name"] ?? "") : "").toString().trim().toLowerCase()}";
-            if (!seenMatch.contains(mKey)) {
-              seenMatch.add(mKey);
-              matches.add(raw);
-            }
-          }
-        }
-      }
-    }
-
-    if (matches.isEmpty) {
-      return "በOffline ICD-11 ዝርዝር ውስጥ ለ '$query' የሚዛመድ ኮድ ወይም በሽታ አልተገኘም።";
-    }
-
-    final shown = matches.take(500).toList();
-    final sb = StringBuffer();
-    sb.writeln(
-      "የተገኙ የICD-11 በሽታዎች (${matches.length} ተገኝተዋል${matches.length > 500 ? " — የመጀመሪያዎቹ 500" : ""}):\n",
+    return OfflineIcd11Search.search(
+      items: _icd11Items,
+      query: query,
+      languageCode: AppLanguages.codeForName(_selectedAppLang),
+      dataLoaded: _icd11Loaded,
     );
-    for (final raw in shown) {
-      final item = raw as Map;
-      final code = (item["code"] ?? "").toString();
-      final name = (item["name"] ?? "").toString();
-      final chapter = (item["chapter"] ?? "").toString();
-      final syns = (item["synonyms"] ?? "").toString();
-      final defn = (item["definition"] ?? "").toString();
-
-      sb.writeln("• ኮድ: $code — $name");
-      if (chapter.isNotEmpty) sb.writeln("  ምዕራፍ: $chapter");
-      if (syns.isNotEmpty) sb.writeln("  ተመሳሳይ ስሞች: $syns");
-      if (defn.isNotEmpty) sb.writeln("  ትርጉም: $defn");
-      sb.writeln("");
-    }
-    return sb.toString().trim();
   }
 
   List _cloneMessages(List source) {
@@ -1572,145 +1588,40 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   }
 
   Future<void> _loadSavedChatHistory() async {
-    final localSessions = <_ChatSession>[];
     try {
       final prefs = await SharedPreferences.getInstance();
       final rawJson = prefs.getString(_historyStorageKey);
-      if (rawJson != null && rawJson.isNotEmpty) {
-        final decoded = jsonDecode(rawJson);
-        if (decoded is List) {
-          for (final item in decoded) {
-            if (item is Map) localSessions.add(_ChatSession.fromJson(item));
+      if (rawJson == null || rawJson.isEmpty) return;
+
+      final decoded = jsonDecode(rawJson);
+      if (decoded is List) {
+        final loaded = [];
+        for (final item in decoded) {
+          if (item is Map) {
+            loaded.add(_ChatSession.fromJson(item));
           }
         }
+        if (mounted) {
+          setState(() {
+            _chatHistory.clear();
+            _chatHistory.addAll(loaded);
+          });
+        }
       }
-    } catch (error, stackTrace) {
-      debugPrint('Local chat history could not be loaded: $error\n$stackTrace');
-    }
-
-    if (mounted && localSessions.isNotEmpty) {
-      setState(() {
-        _chatHistory
-          ..clear()
-          ..addAll(localSessions);
-      });
-    }
-
-    try {
-      final sessions = FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.user.uid)
-          .collection('chat_sessions');
-      final snapshot = await sessions
-          .orderBy('updatedAt', descending: true)
-          .get();
-      final remoteSessions = snapshot.docs
-          .map((doc) => _ChatSession.fromJson({...doc.data(), 'id': doc.id}))
-          .toList();
-      final remoteIds = remoteSessions.map((session) => session.id).toSet();
-      final localOnly = localSessions
-          .where((session) => !remoteIds.contains(session.id))
-          .toList();
-      final merged = [...remoteSessions, ...localOnly];
-
-      if (mounted) {
-        setState(() {
-          _chatHistory
-            ..clear()
-            ..addAll(merged);
-        });
-      }
-
-      for (final session in localOnly) {
-        await sessions.doc(session.id).set({
-          ...session.toJson(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      }
-      if (merged.isNotEmpty) unawaited(_cacheChatHistory());
-      _historySyncWarningShown = false;
-    } catch (error, stackTrace) {
-      debugPrint('Cloud chat history could not be loaded: $error\n$stackTrace');
-      _showHistorySyncWarning();
-    } finally {
-      if (mounted) setState(() => _isHistoryLoading = false);
-    }
+    } catch (_) {}
   }
 
-  Future<void> _cacheChatHistory() async {
+  Future<void> _persistChatHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encodedList = _chatHistory
-          .whereType<_ChatSession>()
-          .map((session) => session.toJson())
-          .toList();
+      final encodedList = [];
+      for (final s in _chatHistory) {
+        if (s is _ChatSession) {
+          encodedList.add(s.toJson());
+        }
+      }
       await prefs.setString(_historyStorageKey, jsonEncode(encodedList));
-    } catch (error, stackTrace) {
-      debugPrint('Local chat history could not be saved: $error\n$stackTrace');
-    }
-  }
-
-  void _showHistorySyncWarning() {
-    if (!mounted || _historySyncWarningShown) return;
-    _historySyncWarningShown = true;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text(
-          'የውይይት ታሪክ ከመለያዎ ጋር ማመሳሰል አልተቻለም። '
-          'የኢንተርኔት ግንኙነትዎን ያረጋግጡ።\n'
-          'Chat history could not sync to your account. Check your connection.',
-        ),
-      ),
-    );
-  }
-
-  Future<void> _persistChatHistory({String? deletedSessionId}) {
-    final cachedSessions = _chatHistory
-        .whereType<_ChatSession>()
-        .map((session) => session.toJson())
-        .toList();
-    _ChatSession? activeSession;
-    for (final session in _chatHistory.whereType<_ChatSession>()) {
-      if (session.id == _currentSessionId) {
-        activeSession = session;
-        break;
-      }
-    }
-
-    _historyWriteQueue = _historyWriteQueue.then((_) async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_historyStorageKey, jsonEncode(cachedSessions));
-      } catch (error, stackTrace) {
-        debugPrint('Local chat history could not be saved: $error\n$stackTrace');
-      }
-
-      try {
-        final collection = FirebaseFirestore.instance
-            .collection('users')
-            .doc(widget.user.uid)
-            .collection('chat_sessions');
-        final batch = FirebaseFirestore.instance.batch();
-        var hasWrites = false;
-        if (deletedSessionId != null) {
-          batch.delete(collection.doc(deletedSessionId));
-          hasWrites = true;
-        }
-        if (activeSession != null) {
-          batch.set(collection.doc(activeSession.id), {
-            ...activeSession.toJson(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-          hasWrites = true;
-        }
-        if (hasWrites) await batch.commit();
-        _historySyncWarningShown = false;
-      } catch (error, stackTrace) {
-        debugPrint('Cloud chat history could not be saved: $error\n$stackTrace');
-        _showHistorySyncWarning();
-      }
-    });
-    return _historyWriteQueue;
+    } catch (_) {}
   }
 
   _ChatSession _ensureActiveSession(String firstPrompt, bool isIcd11) {
@@ -1744,7 +1655,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         break;
       }
     }
-    unawaited(_persistChatHistory());
+    _persistChatHistory();
   }
 
   Future<void> _deleteChatSession(
@@ -1770,7 +1681,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       }
     });
 
-    await _persistChatHistory(deletedSessionId: session.id);
+    await _persistChatHistory();
 
     if (drawerCtx != null && drawerCtx.mounted) {
       _closeDrawerIfOpen(drawerCtx);
@@ -1838,10 +1749,11 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       ),
     );
 
-    if (confirmed == true &&
-        mounted &&
-        (drawerCtx == null || drawerCtx.mounted)) {
-      await _deleteChatSession(session, drawerCtx: drawerCtx);
+    if (confirmed == true && mounted) {
+      await _deleteChatSession(
+        session,
+        drawerCtx: drawerCtx?.mounted == true ? drawerCtx : null,
+      );
     }
   }
 
@@ -1960,21 +1872,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     }
   }
 
-  bool _isIdentityQuestion(String text) {
-    final lower = text.toLowerCase().trim();
-    return lower.contains('who are you') ||
-        lower.contains('who created you') ||
-        lower.contains('who made you') ||
-        lower.contains('what is your name') ||
-        lower.contains('your name') ||
-        text.contains('አንተ ማን ነህ') ||
-        text.contains('ማን ነህ') ||
-        text.contains('ማን ፈጠረህ') ||
-        text.contains('ማን ሰራህ') ||
-        text.contains('ስምህ ማን ነው') ||
-        text.contains('ስምህ ማነው');
-  }
-
   List _buildHistoryPayload() {
     final startIdx = _messages.length > 8 ? _messages.length - 8 : 0;
     final slice = _messages.sublist(startIdx);
@@ -1992,21 +1889,22 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
 
   Future<void> _sendQuery([String? customQuery]) async {
     if (_activeView != 'chat') return;
-    if (_isHistoryLoading) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'የውይይት ታሪክ እየተጫነ ነው። እባክዎ ትንሽ ይጠብቁ።\n'
-            'Your chat history is loading. Please wait a moment.',
-          ),
-        ),
-      );
-      return;
-    }
     final query = (customQuery ?? _controller.text).trim();
     if (query.isEmpty || _isLoading) return;
 
     final bool useOfflineIcd11 = _icd11SearchMode;
+    final languageCode = AppLanguages.codeForName(_selectedAppLang);
+    if (!useOfflineIcd11 && !_hasConsentedToExternalAI) {
+      final consented = await AiDataConsent.request(context, languageCode);
+      if (!mounted) return;
+      if (!consented) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AiDataConsent.declinedMessage(languageCode))),
+        );
+        return;
+      }
+      _hasConsentedToExternalAI = true;
+    }
     final historyPayload = _buildHistoryPayload();
 
     setState(() {
@@ -2020,36 +1918,12 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         ..addAll(_cloneMessages(_messages));
       _isLoading = true;
     });
-    unawaited(_persistChatHistory());
+    await _persistChatHistory();
 
     if (customQuery == null) {
       _controller.clear();
     }
     _scrollToBottom();
-
-    if (isBlockedChatTopic(query)) {
-      setState(() {
-        _messages.add({"sender": "ai", "text": blockedChatTopicReply(query)});
-        _syncSessionMessages();
-        _isLoading = false;
-      });
-      _scrollToBottom();
-      return;
-    }
-
-    if (!useOfflineIcd11 && _isIdentityQuestion(query)) {
-      const identityReply =
-          'እኔ የምስራቅ ጮራ AI ነኝ፤ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ የምረዳ የውይይት ረዳት ነኝ።\n'
-          'የተፈጠርኩት በአስር አለቃ ስዩም ቦጋለ (Corporal Seyoum Bogale) ነው።';
-
-      setState(() {
-        _messages.add({"sender": "ai", "text": identityReply});
-        _syncSessionMessages();
-        _isLoading = false;
-      });
-      _scrollToBottom();
-      return;
-    }
 
     if (useOfflineIcd11) {
       final offlineResult = _searchOfflineIcd11(query);
@@ -2062,37 +1936,16 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       return;
     }
 
-    if (isBloodyCoughWithBreathingPain(query)) {
-      setState(() {
-        _messages.add({
-          "sender": "ai",
-          "text": offlineBloodyCoughWithBreathingPainAnswer(query),
-        });
-        _syncSessionMessages();
-        _isLoading = false;
-      });
-      _scrollToBottom();
-      return;
-    }
-
-    if (isHospitalInfoQuestion(query)) {
-      setState(() {
-        _messages.add({
-          "sender": "ai",
-          "text": hospitalInfoOfflineAnswer(query),
-        });
-        _syncSessionMessages();
-        _isLoading = false;
-      });
-      _scrollToBottom();
-      return;
-    }
-
     try {
       final response = await http.post(
         Uri.parse(apiUrl),
         headers: {"Content-Type": "application/json"},
-        body: jsonEncode({"question": query, "history": historyPayload}),
+        body: jsonEncode({
+          "question": query,
+          "language": languageCode,
+          "ai_data_consent": _hasConsentedToExternalAI,
+          "history": historyPayload,
+        }),
       );
 
       if (response.statusCode == 200) {
@@ -2101,37 +1954,26 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         setState(() {
           _messages.add({
             "sender": "ai",
-            "text": backendText.isEmpty ? "መልስ አልተገኘም።" : backendText,
+            "text": backendText.isEmpty ? _ui('no_answer') : backendText,
           });
           _syncSessionMessages();
         });
       } else {
-        var backendAnswer = '';
-        try {
-          final responseData = jsonDecode(utf8.decode(response.bodyBytes));
-          if (responseData is Map) {
-            backendAnswer = (responseData['answer'] ?? '').toString().trim();
-          }
-        } on FormatException {
-          backendAnswer = '';
-        }
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        final backendText = (data["answer"] ?? "").toString().trim();
         setState(() {
           _messages.add({
             "sender": "ai",
-            "text": backendAnswer.isEmpty
-                ? chatServiceUnavailableReply(query)
-                : backendAnswer,
+            "text": backendText.isNotEmpty
+                ? backendText
+                : "ሰርቨሩ በጊዜው ምላሽ መስጠት አልቻለም (Status ${response.statusCode})።",
           });
           _syncSessionMessages();
         });
       }
     } catch (e) {
-      debugPrint("Chat API request failed: $e");
       setState(() {
-        _messages.add({
-          "sender": "ai",
-          "text": chatServiceUnavailableReply(query),
-        });
+        _messages.add({"sender": "ai", "text": _ui('connection_error')});
         _syncSessionMessages();
       });
     } finally {
@@ -2177,25 +2019,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     });
   }
 
-  void _openConsultation({BuildContext? drawerCtx}) {
-    if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
-    setState(() {
-      _activeView = 'consultation';
-      _selectedNav = 'consultation';
-      _icd11Suggestions.clear();
-      _controller.clear();
-    });
-  }
-
-  bool _shouldSuggestConsultation() {
-    for (final message in _messages.reversed) {
-      if (message is! Map || message['sender'] != 'user') continue;
-      final text = (message['text'] ?? '').toString().toLowerCase();
-      return isSymptomQuestion(text);
-    }
-    return false;
-  }
-
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
@@ -2236,7 +2059,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: Image.asset(
         _hospitalLogoPath,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => Icon(
+        errorBuilder: (_, _, _) => Icon(
           Icons.local_hospital_rounded,
           color: _accentBlue,
           size: size * 0.56,
@@ -2267,7 +2090,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
             child: Image.asset(
               _hospitalLogoPath,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),
           ),
         ),
@@ -2296,7 +2119,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: Image.asset(
         _stethoscopeImagePath,
         fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const Icon(
+        errorBuilder: (_, _, _) => const Icon(
           Icons.medical_services_rounded,
           color: _bgAiBubble,
           size: 20,
@@ -2326,7 +2149,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: Image.asset(
         _userImagePath,
         fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) =>
+        errorBuilder: (_, _, _) =>
             const Icon(Icons.person_rounded, color: _bgUserBubble, size: 20),
       ),
     );
@@ -2373,7 +2196,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                 width: double.infinity,
                 height: double.infinity,
                 alignment: Alignment.center,
-                errorBuilder: (_, __, ___) => Column(
+                errorBuilder: (_, _, _) => Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
@@ -2450,7 +2273,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                   width: double.infinity,
                   height: double.infinity,
                   alignment: Alignment.center,
-                  errorBuilder: (_, __, ___) => Column(
+                  errorBuilder: (_, _, _) => Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(
@@ -2534,14 +2357,23 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   Widget _buildOfflineHandbookPanel({required _ScreenTier tier}) {
     final selectedItem = kOfflineMedicalTopics[_selectedOfflineIndex] as Map;
     final titleText = _getLocalizedHandbookField(selectedItem, "name");
-    final categoryText = (selectedItem["category"] ?? "").toString();
+    final categoryText = _getLocalizedHandbookField(selectedItem, "category");
     final mode = (selectedItem["mode"] ?? "none").toString();
     final healthyPhoto = (selectedItem["healthyPhoto"] ?? "").toString();
     final diseasedPhoto = (selectedItem["diseasedPhoto"] ?? "").toString();
-    final healthyCaption = (selectedItem["healthyCaption"] ?? "").toString();
-    final diseasedCaption = (selectedItem["diseasedCaption"] ?? "").toString();
+    final healthyCaption = _getLocalizedHandbookField(
+      selectedItem,
+      "healthyCaption",
+    );
+    final diseasedCaption = _getLocalizedHandbookField(
+      selectedItem,
+      "diseasedCaption",
+    );
     final singlePhoto = (selectedItem["photo"] ?? "").toString();
-    final singleCaption = (selectedItem["photoCaption"] ?? "").toString();
+    final singleCaption = _getLocalizedHandbookField(
+      selectedItem,
+      "photoCaption",
+    );
     final guideText = _getLocalizedHandbookField(selectedItem, "guide");
 
     final double outerPad = tier == _ScreenTier.compactPhone ? 8 : 16;
@@ -2571,7 +2403,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'የሕክምና መጽሐፍ (Offline Guide)',
+                  _guideUi('offline_guide'),
                   style: TextStyle(
                     color: _textDark,
                     fontSize: 17,
@@ -2585,9 +2417,9 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           DropdownButtonFormField<String>(
             initialValue: _selectedHandbookLang,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'ቋንቋ ይምረጡ (Language)',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: _guideUi('select_language'),
+              border: const OutlineInputBorder(),
               isDense: true,
             ),
             items: _kHandbookLanguages
@@ -2600,9 +2432,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                 .toList(),
             onChanged: (val) {
               if (val != null) {
-                setState(() {
-                  _selectedHandbookLang = val;
-                });
+                _selectHandbookLanguage(val);
               }
             },
           ),
@@ -2942,22 +2772,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
     );
   }
 
-  Future<void> _signOut() async {
-    try {
-      await _historyWriteQueue;
-      await FirebaseAuth.instance.signOut();
-    } catch (error, stackTrace) {
-      debugPrint('Google sign-out failed: $error\n$stackTrace');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sign-out failed. Please try again. / እባክዎ ደግመው ይሞክሩ።'),
-          ),
-        );
-      }
-    }
-  }
-
   Widget _buildSidebar({BuildContext? drawerCtx, double width = 268}) {
     return Container(
       width: width,
@@ -3017,70 +2831,39 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            margin: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 17,
-                  backgroundColor: Colors.white,
-                  child: Text(
-                    _accountInitial,
-                    style: const TextStyle(
-                      color: _accentBlue,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.user.displayName ?? 'Google account',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: _selectedAppLang,
+                isExpanded: true,
+                dropdownColor: _bgSidebarDeep,
+                iconEnabledColor: Colors.white,
+                style: const TextStyle(color: Colors.white),
+                items: _kHandbookLanguages
+                    .map(
+                      (language) => DropdownMenuItem(
+                        value: language,
+                        child: Text(language),
                       ),
-                      Text(
-                        widget.user.email ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Sign out / ውጣ',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _isHistoryLoading || _isLoading ? null : _signOut,
-                  icon: const Icon(
-                    Icons.logout_rounded,
-                    color: Colors.white,
-                    size: 19,
-                  ),
-                ),
-              ],
+                    )
+                    .toList(),
+                onChanged: (language) {
+                  if (language != null) _selectAppLanguage(language);
+                },
+              ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
           _SidebarTile(
             icon: Icons.edit_square,
-            label: 'New chat',
+            label: _ui('new_chat'),
             selected:
                 _activeView == 'chat' &&
                 !_icd11SearchMode &&
@@ -3090,7 +2873,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           const SizedBox(height: 8),
           _SidebarTile(
             icon: Icons.menu_book_rounded,
-            label: 'የሕክምና መጽሐፍ',
+            label: _ui('offline_guide'),
             selected: _activeView == 'offline_guide',
             onTap: () {
               if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
@@ -3104,23 +2887,32 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           ),
           const SizedBox(height: 8),
           _SidebarTile(
-            icon: Icons.medical_services_outlined,
-            label: 'ከሐኪም ጋር ያማክሩ / Consult a Doctor',
-            selected: _activeView == 'consultation',
-            onTap: () => _openConsultation(drawerCtx: drawerCtx),
-          ),
-          const SizedBox(height: 8),
-          _SidebarTile(
             icon: Icons.format_list_bulleted_rounded,
-            label: 'ICD-11 Diseases List',
+            label: _ui('icd11_list'),
             selected: _activeView == 'chat' && _icd11SearchMode,
             onTap: () => _startNewChat(drawerCtx: drawerCtx, icd11: true),
           ),
+          const SizedBox(height: 8),
+          _SidebarTile(
+            icon: Icons.medical_services_outlined,
+            label: _ui('consultation'),
+            selected: false,
+            onTap: () {
+              if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ConsultationAccessScreen(
+                    languageCode: AppLanguages.codeForName(_selectedAppLang),
+                  ),
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 14),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Text(
-              'Chat history',
+              _ui('chat_history'),
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 12.5,
@@ -3129,22 +2921,14 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
             ),
           ),
           Expanded(
-            child: _isHistoryLoading
-                ? const Center(
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
+            child: _chatHistory.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                  )
-                : _chatHistory.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Text(
-                      'No recent chats',
+                      _ui('no_recent_chats'),
                       style: TextStyle(color: Colors.white70, fontSize: 12.5),
                     ),
                   )
@@ -3214,7 +2998,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           Divider(color: Colors.white.withValues(alpha: 0.22), height: 20),
           _SidebarTile(
             icon: Icons.local_hospital_outlined,
-            label: 'Hospital information',
+            label: _ui('hospital_info'),
             selected: _activeView == 'hospital_info',
             onTap: () {
               if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
@@ -3229,7 +3013,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           const SizedBox(height: 6),
           _SidebarTile(
             icon: Icons.location_on_outlined,
-            label: 'Address',
+            label: _ui('address'),
             selected: _activeView == 'address',
             onTap: () {
               if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
@@ -3244,7 +3028,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
           const SizedBox(height: 6),
           _SidebarTile(
             icon: Icons.person_outline_rounded,
-            label: 'Creator',
+            label: _ui('creator'),
             selected: _activeView == 'creator',
             onTap: () {
               if (drawerCtx != null) _closeDrawerIfOpen(drawerCtx);
@@ -3279,19 +3063,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         ),
         clipBehavior: Clip.antiAlias,
         child: const HospitalInfoScreen(),
-      );
-    }
-
-    if (_activeView == 'consultation') {
-      return Container(
-        margin: EdgeInsets.all(padMargin),
-        decoration: BoxDecoration(
-          color: _bgCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0xFFBFDBFE)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ConsultationScreen(apiBaseUrl: consultationApiBaseUrl),
       );
     }
 
@@ -3573,7 +3344,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
       child: ListView.separated(
         shrinkWrap: true,
         itemCount: _icd11Suggestions.length,
-        separatorBuilder: (_, __) =>
+        separatorBuilder: (_, _) =>
             const Divider(height: 1, color: Color(0xFFE2E8F0)),
         itemBuilder: (_, idx) {
           final item = _icd11Suggestions[idx] as Map;
@@ -3637,25 +3408,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_shouldSuggestConsultation())
-              Container(
-                constraints: const BoxConstraints(maxWidth: 780),
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: _openConsultation,
-                    icon: const Icon(Icons.medical_services_outlined),
-                    label: const Text(
-                      'ከሐኪም ጋር ያማክሩ / Consult a Doctor',
-                    ),
-                    style: TextButton.styleFrom(
-                      backgroundColor: const Color(0xFFEFF6FF),
-                      foregroundColor: _accentBlue,
-                    ),
-                  ),
-                ),
-              ),
             _buildIcd11SuggestionBar(tier: tier),
             Container(
               constraints: const BoxConstraints(maxWidth: 780),
@@ -3696,8 +3448,8 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                       onSubmitted: (_) => _sendQuery(),
                       decoration: InputDecoration(
                         hintText: _icd11SearchMode
-                            ? 'የICD-11 ኮድ (ለምሳሌ 1A00) ወይም በሽታ ስም ያስገቡ...'
-                            : 'Ask Misrak Chora',
+                            ? _ui('icd_search')
+                            : _ui('ask_health_question'),
                         hintStyle: TextStyle(
                           color: _textMuted,
                           fontSize: compact ? 14 : 15,

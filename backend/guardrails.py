@@ -3,39 +3,21 @@ import re
 
 _BLOCKED_EN = (
     "military", "army", "weapon", "weapons", "combat", "battle", "war",
-    "soldier", "warfare", "ammunition", "armed forces", "military operation",
-    "religion", "religious", "faith", "god", "allah", "jesus", "bible", "quran",
-    "church", "mosque", "prayer", "hindu", "hinduism", "buddhist", "buddhism",
-    "judaism", "islam", "muslim", "christian", "christianity", "catholic",
-    "protestant", "orthodox", "theology", "worship",
-    "politics", "political", "politician", "election", "president",
-    "parliament", "government", "vote", "voting", "political campaign",
-    "government policy", "political policy", "democracy", "political party", "porn",
+    "soldier", "religion", "religious", "god", "allah", "jesus", "bible",
+    "quran", "church", "mosque", "prayer", "worship", "politics", "political",
+    "election", "president", "parliament", "politician", "vote", "porn",
     "pornography", "sexual", "sex", "masturbation", "erotic", "intercourse",
-    "nudity", "nude", "orgasm", "racism", "racist", "racial discrimination",
-    "racial slur", "ethnic discrimination", "ethnic hate", "ethnic slur",
+    "racism", "racist", "racial slur",
 )
 _BLOCKED_AM = (
     "ወታደር", "ወታደራዊ", "ጦርነት", "ጦር", "መሳሪያ", "መሣሪያ", "ጠመንጃ",
-    "ቦምብ", "ጥይት",
-    "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
-    "ክርስቲያን", "ክርስትና", "ኦርቶዶክስ", "እስልምና", "ሙስሊም",
-    "መስጊድ", "ቤተክርስቲያን", "ጸሎት", "አምልኮ",
-    "ፖለቲካ", "ፖለቲካዊ", "የፖለቲካ ፖሊሲ", "የመንግስት ፖሊሲ",
-    "የፖለቲካ ፓርቲ", "የምርጫ እጩ", "የምርጫ ድምፅ", "መንግስት",
-    "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ወሲባዊ", "ጾታዊ",
-    "የጾታ ግንኙነት", "የግብረ ሥጋ", "ዘረኝነት", "ዘረኛ", "የዘር ጥላቻ",
-    "የዘር ማጥላላት",
+    "ቦምብ", "ሃይማኖት", "ሃይማኖታዊ", "እምነት", "እግዚአብሔር", "አላህ",
+    "ክርስቲያን", "እስልምና", "መስጊድ", "ቤተክርስቲያን", "ጸሎት",
+    "ፖለቲካ", "ምርጫ", "ፕሬዝዳንት", "ፓርላማ", "ወሲብ", "ጾታዊ",
+    "ዘረኝነት", "ዘረኛ", "የዘር ጥላቻ",
 )
 _HEALTH_EN = (
     "health", "medical", "doctor", "nurse", "symptom", "disease", "illness",
-    "sick", "unwell", "pneumonia", "migraine", "common cold", "influenza",
-    "allergy", "allergic", "vomiting", "constipation", "urine", "urinary",
-    "toothache", "tooth", "earache", "eye pain", "skin", "itch", "swelling",
-    "fatigue", "weakness", "sore throat", "menstruation", "period pain",
-    "blood pressure", "blood sugar", "epilepsy", "arthritis", "ulcer",
-    "syphilis", "gonorrhea", "gonorrhoea", "chickenpox", "measles",
-    "respiratory", "pulmonary", "immune", "neurological", "lupus",
     "condition", "pain", "painful", "ache", "hurt", "hurts", "fever", "cough",
     "headache", "stomach", "chest", "breathing", "breathless", "dizzy",
     "dizziness", "nausea", "vomit", "diarrhea", "rash", "bleed", "bleeding",
@@ -50,18 +32,14 @@ _HEALTH_AM = (
     "ሆድ", "ደረት", "ደም", "መተንፈስ", "ማስታወክ", "ተቅማጥ", "እርግዝና",
     "ሕፃን", "መድሃኒት", "መድኃኒት", "ውጋት", "ወባ", "ታይፎይድ", "ኮድ",
     "ኢንፌክሽን", "የጭንቅላት", "የልብ", "የሳንባ", "የኩላሊት", "የጉበት",
-    "ጉንፋን", "አለርጂ", "ድካም", "ድክመት", "ማዞር", "ማሳከክ", "ሽፍታ",
-    "እብጠት", "የጥርስ", "የጆሮ", "የዓይን", "የደም ግፊት", "ስኳር",
-    "የወር አበባ", "የጉሮሮ", "ቁስለት", "ካንሰር", "ስትሮክ",
-    "የመተንፈሻ", "መተንፈሻ", "የበሽታ መከላከያ", "ሉፐስ",
 )
 _APP_EN = (
-    "app", "application", "creator", "developer", "who created you",
+    "app", "application", "system", "creator", "developer", "who created you",
     "who is created you", "who made you", "who built you", "created this app",
     "version", "offline guide", "offline handbook", "icd-11", "icd11",
 )
 _APP_AM = (
-    "አፕ", "አፕሊኬሽን", "መተግበሪያ", "ፈጣሪ", "ማን ፈጠረ",
+    "አፕ", "አፕሊኬሽን", "መተግበሪያ", "ስርዓት", "ፈጣሪ", "ማን ፈጠረ",
     "ማን ሰራ", "ኦፍላይን መመሪያ", "አይሲዲ",
 )
 _IDENTITY_EN = (
@@ -157,11 +135,11 @@ def _is_contextual_follow_up(query: str) -> bool:
 def identity_answer(lang: str) -> str:
     if lang == "am":
         return (
-            "እኔ የምስራቅ ጮራ AI ነኝ፤ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ የምረዳ የውይይት ረዳት ነኝ። "
+            "እኔ የምስራቅ ጮራ AI የጤና መረጃና ክሊኒካል ድጋፍ ስርዓት ነኝ። "
             "የፈጠረኝ የአይ ሲቲ ሙያተኛው አስር አለቃ ስዩም ቦጋለ ነው።"
         )
     return (
-        "I am Misrak Chora AI, a conversational assistant for general questions and health information. "
+        "I am Misrak Chora AI, a health information and clinical support system. "
         "I was created by Corporal Seyoum Bogale, an ICT specialist."
     )
 
@@ -169,12 +147,12 @@ def identity_answer(lang: str) -> str:
 def known_app_info_answer(lang: str) -> str:
     if lang == "am":
         return (
-            "የምስራቅ ጮራ AI አፕ ለአጠቃላይ ጥያቄዎችና ለጤና መረጃ መልስ ይሰጣል፣ "
+            "የምስራቅ ጮራ AI አፕ የጤና መረጃና ክሊኒካል ድጋፍ ይሰጣል፣ "
             "ከኢንተርኔት ውጭ የሚሰራ የሕክምና መመሪያ አለው፣ "
             "እንዲሁም ለጤና ባለሙያዎች የICD-11 ኮድ ፍለጋ ያቀርባል።"
         )
     return (
-        "Misrak Chora AI answers general questions and provides health information, an offline "
+        "Misrak Chora AI provides health information and clinical support, an offline "
         "medical handbook, and ICD-11 code lookup for health professionals."
     )
 
@@ -183,50 +161,37 @@ def is_in_scope_query(
     query: str,
     previous_user_query: str = "",
 ) -> bool:
-    return bool((query or "").strip()) and not is_explicitly_blocked_topic(query)
+    if is_explicitly_blocked_topic(query):
+        return False
+    if is_health_related_query(query) or is_app_info_query(query):
+        return True
+    return bool(
+        previous_user_query
+        and not is_explicitly_blocked_topic(previous_user_query)
+        and (
+            is_health_related_query(previous_user_query)
+            or is_app_info_query(previous_user_query)
+        )
+        and _is_contextual_follow_up(query)
+    )
 
 
 def scope_refusal(lang: str) -> str:
-    if lang == "am":
-        return (
-            "ይህ ርዕስ በዚህ ስርዓት ውስጥ አይፈቀድም። ሌላ ደህንነቱ የተጠበቀ ጥያቄ ይጠይቁ።"
-        )
-    return (
-        "This topic is not permitted in this system. Please ask another safe question."
-    )
-
-
-def blocked_topic_refusal(lang: str) -> str:
-    if lang == "am":
-        return (
-            "ይቅርታ፣ ስለ ወታደራዊ፣ ሃይማኖታዊ፣ ፖለቲካዊ፣ ጾታዊ ወይም ዘረኝነት ጉዳዮች "
-            "መመለስ አልተፈቀደልኝም። በዚህ ርዕስ ላይ ውይይቱን እቋርጣለሁ፤ "
-            "ሌላ ደህንነቱ የተጠበቀ ርዕስ መጠየቅ ይችላሉ።"
-        )
-    return (
-        "Sorry, I’m not permitted to assist with military, religious, political, sexual, "
-        "or racist requests. I’ll stop this topic here; you can ask about another topic."
-    )
-
-
-def is_response_language_consistent(text: str, lang: str) -> bool:
-    characters = text or ""
-    amharic_letters = sum(
-        character.isalpha() and "\u1200" <= character <= "\u137f"
-        for character in characters
-    )
-    latin_letters = sum(
-        character.isalpha() and character.isascii()
-        for character in characters
-    )
-    total_letters = sum(character.isalpha() for character in characters)
-    if not total_letters:
-        return False
-    if total_letters != amharic_letters + latin_letters:
-        return False
-    if lang == "am":
-        return amharic_letters > 0 and latin_letters / total_letters <= 0.12
-    return latin_letters > 0 and amharic_letters == 0
+    messages = {
+        "am": (
+            "ይህ ስርዓት ስለ ጤናና ሕክምና ወይም በአፑ ውስጥ ስለተመዘገበ መረጃ ብቻ ይመልሳል። "
+            "እባክዎ በእነዚህ ርዕሶች ላይ ይጠይቁ።"
+        ),
+        "en": (
+            "I can only help with health and medical questions or information stored in this app. "
+            "Please ask about one of those topics."
+        ),
+        "ti": "እዚ ስርዓት ብዛዕባ ጥዕናን ሕክምናን ወይ ኣብዚ ኣፕ ዝተመዝገበ ሓበሬታ ጥራይ ክሕግዝ ይኽእል።",
+        "om": "Sirni kun gaaffii fayyaa fi odeeffannoo appicha keessa jiru irratti qofa si gargaaruu danda’a.",
+        "aa": "Taamoomi kee kee fanah hinnay app addat geytimta taqab fanah qokolta.",
+        "so": "Waxaan ka caawin karaa oo keliya caafimaadka ama macluumaadka ku jira abkan.",
+    }
+    return messages.get(lang, messages["en"])
 
 
 def unknown_app_info_reply(lang: str) -> str:

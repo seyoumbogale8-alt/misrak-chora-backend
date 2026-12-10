@@ -6,13 +6,73 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function noOtherUnitRole(role) {
+      return (role == 'doctor' || request.auth.token.doctor != true)
+        && (role == 'card_room' || request.auth.token.card_room != true)
+        && (role == 'pharmacy' || request.auth.token.pharmacy != true)
+        && (role == 'lab' || request.auth.token.lab != true)
+        && (role == 'radiology' || request.auth.token.radiology != true)
+        && (role == 'finance' || request.auth.token.finance != true);
+    }
+
+    function hasUnitRole(role) {
+      return signedIn()
+        && (
+          (
+            role == 'doctor'
+            && request.auth.token.doctor == true
+            && noOtherUnitRole('doctor')
+          )
+          || (
+            role == 'card_room'
+            && request.auth.token.card_room == true
+            && noOtherUnitRole('card_room')
+          )
+          || (
+            role == 'pharmacy'
+            && request.auth.token.pharmacy == true
+            && noOtherUnitRole('pharmacy')
+          )
+          || (
+            role == 'lab'
+            && request.auth.token.lab == true
+            && noOtherUnitRole('lab')
+          )
+          || (
+            role == 'radiology'
+            && request.auth.token.radiology == true
+            && noOtherUnitRole('radiology')
+          )
+          || (
+            role == 'finance'
+            && request.auth.token.finance == true
+            && noOtherUnitRole('finance')
+          )
+        );
+    }
+
+    function patientAccount() {
+      return signedIn()
+        && request.auth.token.doctor != true
+        && request.auth.token.card_room != true
+        && request.auth.token.pharmacy != true
+        && request.auth.token.lab != true
+        && request.auth.token.radiology != true
+        && request.auth.token.finance != true
+        && request.auth.token.staff != true
+        && request.auth.token.ict_admin != true;
+    }
+
     function hospitalStaff() {
       return signedIn() && request.auth.token.staff == true;
     }
 
+    function canReviewRequests() {
+      return hospitalStaff() || hasUnitRole('card_room');
+    }
+
     function activeDoctor() {
-      return signedIn()
-        && request.auth.token.doctor == true
+      return hasUnitRole('doctor')
         && exists(/databases/$(database)/documents/doctors/$(request.auth.uid))
         && get(/databases/$(database)/documents/doctors/$(request.auth.uid)).data.active == true;
     }
@@ -23,7 +83,10 @@ service cloud.firestore {
       ).data;
       return signedIn()
         && (
-          consultation.patientUid == request.auth.uid
+          (
+            patientAccount()
+            && consultation.patientUid == request.auth.uid
+          )
           || (
             activeDoctor()
             && consultation.doctorUid == request.auth.uid
@@ -39,14 +102,24 @@ service cloud.firestore {
         && consultation.status != 'completed';
     }
 
+    function safeAssignedOrder(fields) {
+      return signedIn()
+        && resource.data.assignedUid == request.auth.uid
+        && resource.data.keys().hasOnly(fields);
+    }
+
+    function safeAssignedOrderUpdate(fields) {
+      return safeAssignedOrder(fields)
+        && request.resource.data.keys().hasOnly(fields);
+    }
+
     match /departments/{departmentId} {
-      allow read: if !resource.data.keys().hasAny(['active'])
-        || resource.data.active != false;
+      allow read: if true;
       allow write: if false;
     }
 
     match /doctors/{doctorUid} {
-      allow get: if signedIn() && request.auth.uid == doctorUid;
+      allow get: if activeDoctor() && request.auth.uid == doctorUid;
       allow list, create, update, delete: if false;
     }
 
@@ -54,10 +127,145 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /unit_users/{uid} {
+      allow read, write: if false;
+    }
+
+    match /doctor_unit_orders/{orderId} {
+      allow get, list: if activeDoctor()
+        && resource.data.doctorUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /pharmacy_orders/{orderId} {
+      allow get: if hasUnitRole('pharmacy')
+        && safeAssignedOrder([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'medicine',
+          'dose',
+          'frequency',
+          'quantity',
+          'instructions',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow list: if false;
+      allow update: if hasUnitRole('pharmacy')
+        && safeAssignedOrderUpdate([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'medicine',
+          'dose',
+          'frequency',
+          'quantity',
+          'instructions',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'updatedAt'
+        ])
+        && request.resource.data.status in ['dispensed', 'unavailable']
+        && request.resource.data.updatedAt == request.time;
+      allow create, delete: if false;
+    }
+
+    match /lab_orders/{orderId} {
+      allow get: if hasUnitRole('lab')
+        && safeAssignedOrder([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'testName',
+          'specimen',
+          'priority',
+          'result',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow list: if false;
+      allow update: if hasUnitRole('lab')
+        && safeAssignedOrderUpdate([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'testName',
+          'specimen',
+          'priority',
+          'result',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && resource.data.status in ['pending', 'in_progress']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'result',
+          'status',
+          'updatedAt'
+        ])
+        && request.resource.data.result is string
+        && request.resource.data.result.size() <= 5000
+        && request.resource.data.status in ['in_progress', 'completed']
+        && request.resource.data.updatedAt == request.time;
+      allow create, delete: if false;
+    }
+
+    match /radiology_orders/{orderId} {
+      allow get: if hasUnitRole('radiology')
+        && safeAssignedOrder([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'modality',
+          'bodySite',
+          'priority',
+          'report',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow list: if false;
+      allow update: if hasUnitRole('radiology')
+        && safeAssignedOrderUpdate([
+          'orderId',
+          'assignedUid',
+          'patientCode',
+          'modality',
+          'bodySite',
+          'priority',
+          'report',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && resource.data.status in ['pending', 'in_progress']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'report',
+          'status',
+          'updatedAt'
+        ])
+        && request.resource.data.report is string
+        && request.resource.data.report.size() <= 10000
+        && request.resource.data.status in ['in_progress', 'completed']
+        && request.resource.data.updatedAt == request.time;
+      allow create, delete: if false;
+    }
+
     match /consultations/{consultationId} {
       allow get, list: if signedIn()
         && (
-          resource.data.patientUid == request.auth.uid
+          (
+            patientAccount()
+            && resource.data.patientUid == request.auth.uid
+          )
           || (
             activeDoctor()
             && resource.data.doctorUid == request.auth.uid
@@ -91,10 +299,7 @@ service cloud.firestore {
               && request.resource.data.senderRole == 'doctor'
             )
             || (
-              (
-                !request.auth.token.keys().hasAny(['doctor'])
-                || request.auth.token.doctor != true
-              )
+              patientAccount()
               && request.resource.data.senderRole == 'patient'
             )
           );
@@ -103,7 +308,7 @@ service cloud.firestore {
     }
 
     match /consultation_requests/{requestId} {
-      allow create: if signedIn()
+      allow create: if patientAccount()
         && request.resource.data.keys().hasOnly([
           'uid',
           'userEmail',
@@ -150,8 +355,7 @@ service cloud.firestore {
             && request.resource.data.paymentReference.size() <= 100
             && !request.resource.data.keys().hasAny(['eligibilityCard'])
           )
-          ||
-          (
+          || (
             request.resource.data.category != 'private_patient'
             && request.resource.data.eligibilityCard is string
             && request.resource.data.eligibilityCard.size() >= 2
@@ -160,10 +364,11 @@ service cloud.firestore {
           )
         );
 
-      allow get, list: if signedIn()
-        && (resource.data.uid == request.auth.uid || hospitalStaff());
+      allow get, list: if patientAccount()
+        && resource.data.uid == request.auth.uid
+        || canReviewRequests();
 
-      allow update: if hospitalStaff()
+      allow update: if canReviewRequests()
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status',
@@ -171,9 +376,13 @@ service cloud.firestore {
           'reviewerUid'
         ])
         && request.resource.data.status in ['approved', 'rejected']
+        && (
+          request.resource.data.status != 'approved'
+          || resource.data.category != 'private_patient'
+          || resource.data.paymentStatus == 'verified'
+        )
         && request.resource.data.reviewedAt == request.time
         && request.resource.data.reviewerUid == request.auth.uid;
-
       allow delete: if false;
     }
   }
