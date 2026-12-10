@@ -134,11 +134,14 @@ The ICT administrator signs in with email/password at `/ict-admin`. If the
 existing ICT administrator account is Google-only, use **Set password using
 existing Google account** on that page once; this verifies the UID with the
 backend and links Email/Password to the same Firebase account. Thereafter use
-email/password. If the backend reports that `ICT_ADMIN_UID` is not configured,
-copy the UID shown there into the backend host's environment settings and
-redeploy the backend. Never place service account credentials in Flutter code
-or commit them. Grant the backend service account only the Firebase Auth and
-Firestore permissions it needs.
+email/password. Once signed in, **ICT account profile and password** lets the
+administrator update the display name, add/change a password, or request an
+email change. Email changes take effect after verification; the UID remains
+the same, so `ICT_ADMIN_UID` does not need updating. If the backend reports
+that `ICT_ADMIN_UID` is not configured, copy the UID shown there into the
+backend host's environment settings and redeploy the backend. Never place
+service account credentials in Flutter code or commit them. Grant the backend
+service account only the Firebase Auth and Firestore permissions it needs.
 
 When a doctor leaves, deactivate the account in the ICT page rather than
 deleting its medical history. The backend disables sign-in, revokes refresh

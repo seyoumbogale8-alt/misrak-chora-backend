@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../services/doctor_consultations_api.dart';
 import 'consultation_conversation_screen.dart';
+import 'ict_admin_profile_screen.dart';
 import 'ict_admin_screens.dart';
 import 'unit_portal_screens.dart';
 
@@ -59,6 +60,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'adminPasswordLength': 'የይለፍ ቃሉ ከ12 እስከ 128 ቁምፊ መሆን አለበት።',
     'adminPasswordLinked': 'የይለፍ ቃሉ ተዘጋጅቷል። አሁን በኢሜይልና በይለፍ ቃል ይግቡ።',
     'adminPasswordLinkError': 'የICT መለያ ማረጋገጥ ወይም የይለፍ ቃል ማዘጋጀት አልተቻለም።',
+    'adminProfile': 'የICT መለያ እና የይለፍ ቃል አስተዳደር',
   },
   'en': {
     'portal': 'Doctor portal',
@@ -110,6 +112,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
         'Password set. You can now sign in with email and password.',
     'adminPasswordLinkError':
         'Could not verify the ICT account or set its password.',
+    'adminProfile': 'ICT account profile and password',
   },
   'ti': {
     'portal': 'ፖርታል ሓኪም',
@@ -1052,6 +1055,13 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                _adminToolTile(
+                  context,
+                  icon: Icons.manage_accounts_outlined,
+                  title: _text('adminProfile'),
+                  builder: () =>
+                      IctAdminProfileScreen(languageCode: widget.languageCode),
+                ),
                 _adminToolTile(
                   context,
                   icon: Icons.business_outlined,
