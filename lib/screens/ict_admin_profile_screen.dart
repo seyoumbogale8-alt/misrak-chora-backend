@@ -140,6 +140,18 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
     });
   }
 
+  Future<void> _sendPasswordReset() async {
+    final email = FirebaseAuth.instance.currentUser?.email;
+    if (email == null) {
+      _showError(_text('noAccount'));
+      return;
+    }
+    await _run(() async {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      _message = _text('resetSent');
+    });
+  }
+
   Future<void> _run(Future<void> Function() action) async {
     setState(() {
       _busy = true;
@@ -259,6 +271,14 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
                   ),
                 ),
               ),
+              if (hasPassword)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _busy ? null : _sendPasswordReset,
+                    child: Text(_text('forgotCurrentPassword')),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -334,6 +354,8 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
     'confirmPassword': 'Confirm new password',
     'changePassword': 'Change password',
     'setPassword': 'Set password',
+    'forgotCurrentPassword': 'Forgot current password? Send reset email',
+    'resetSent': 'If email/password is enabled for this account, a fresh reset link was sent. Use only the newest link once.',
     'emailSection': 'Email',
     'newEmail': 'New email',
     'changeEmail': 'Send email change verification',
@@ -373,6 +395,8 @@ class _IctAdminProfileScreenState extends State<IctAdminProfileScreen> {
     'confirmPassword': 'አዲሱን password ድገም',
     'changePassword': 'Password ቀይር',
     'setPassword': 'Password አዘጋጅ',
+    'forgotCurrentPassword': 'የአሁኑ password ረሳህ? Reset email ላክ',
+    'resetSent': 'አዲስ reset አገናኝ ተልኳል። የመጨረሻውን አገናኝ አንድ ጊዜ ብቻ ተጠቀም።',
     'emailSection': 'Email',
     'newEmail': 'አዲስ email',
     'changeEmail': 'የemail ማረጋገጫ ላክ',

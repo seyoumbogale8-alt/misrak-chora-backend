@@ -61,6 +61,10 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'adminPasswordLinked': 'የይለፍ ቃሉ ተዘጋጅቷል። አሁን በኢሜይልና በይለፍ ቃል ይግቡ።',
     'adminPasswordLinkError': 'የICT መለያ ማረጋገጥ ወይም የይለፍ ቃል ማዘጋጀት አልተቻለም።',
     'adminProfile': 'የICT መለያ እና የይለፍ ቃል አስተዳደር',
+    'forgotAdminPassword': 'የይለፍ ቃล мартагдсан уу?',
+    'adminResetSent': 'Reset холбоос имэйлээр явууллаа. Зөвхөн хамгийн сүүлийн холбоосыг нэг удаа хэрэглэ.',
+    'invalidAdminEmail': 'Зөв ICT email оруул.',
+    'adminResetFailed': 'Reset холбоос явуулж чадсангүй. Email/Password provider-ийг Firebase дээр шалга.',
   },
   'en': {
     'portal': 'Doctor portal',
@@ -113,6 +117,10 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'adminPasswordLinkError':
         'Could not verify the ICT account or set its password.',
     'adminProfile': 'ICT account profile and password',
+    'forgotAdminPassword': 'Forgot password?',
+    'adminResetSent': 'If email/password is enabled for this account, a reset link was sent. Use only the newest link once.',
+    'invalidAdminEmail': 'Enter the ICT administrator email first.',
+    'adminResetFailed': 'Could not send a reset link. Check the Firebase Email/Password provider.',
   },
   'ti': {
     'portal': 'ፖርታል ሓኪም',
@@ -694,6 +702,32 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
     }
   }
 
+  Future<void> _sendAdminPasswordReset() async {
+    final email = _adminEmail.text.trim();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() {
+        _error = _text('invalidAdminEmail');
+        _success = null;
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) setState(() => _success = _text('adminResetSent'));
+    } on FirebaseAuthException {
+      if (mounted) setState(() => _error = _text('adminResetFailed'));
+    } on Exception {
+      if (mounted) setState(() => _error = _text('adminResetFailed'));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _linkAdminPassword() async {
     final password = _adminPassword.text;
     if (password.length < 12 || password.length > 128) {
@@ -1023,6 +1057,10 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
                     TextButton(
                       onPressed: _loading ? null : _linkAdminPassword,
                       child: Text(_text('linkAdminPassword')),
+                    ),
+                    TextButton(
+                      onPressed: _loading ? null : _sendAdminPasswordReset,
+                      child: Text(_text('forgotAdminPassword')),
                     ),
                   ],
                 ),
