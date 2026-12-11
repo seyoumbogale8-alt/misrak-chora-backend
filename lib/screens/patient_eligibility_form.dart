@@ -53,7 +53,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
         category: _category,
         cardNumber: _controller('cardNumber').text.trim(),
       );
-      _showCardMessage(result['cardNumber']);
+      _showSubmissionResult(result);
     });
   }
 
@@ -72,7 +72,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
             ? _controller('paymentReference').text.trim()
             : null,
       );
-      _showCardMessage(result['cardNumber']);
+      _showSubmissionResult(result);
     });
   }
 
@@ -149,11 +149,18 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
       '${_text('error')} ($code${statusCode == null ? '' : ', HTTP $statusCode'})',
   };
 
-  void _showCardMessage(Object? cardNumber) {
-    if (!mounted || cardNumber is! String) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${_text('cardCreated')}: $cardNumber')),
-    );
+  void _showSubmissionResult(Map<String, dynamic> result) {
+    if (!mounted) return;
+    final cardNumber = result['cardNumber'];
+    final status = result['status'];
+    if (cardNumber is! String) return;
+    final message = status == 'approved'
+        ? '${_text('registrationApproved')} $cardNumber'
+        : _category == 'private_patient'
+        ? '${_text('paymentSentToFinance')} $cardNumber'
+        : '${_text('cardCreated')}: $cardNumber';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _text(String key) {
@@ -477,6 +484,10 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'amharic': 'Amharic',
     'english': 'English',
     'cardCreated': 'Patient card number',
+    'registrationApproved':
+        'Registration approved. The OPD selection will open now.',
+    'paymentSentToFinance':
+        'Payment reference sent to Finance for verification. Card number:',
     'cardNotFound': 'No patient profile was found for this card number.',
     'cardCategoryMismatch':
         'This card number does not belong to the selected category.',
@@ -537,6 +548,8 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'amharic': 'አማርኛ',
     'english': 'እንግሊዝኛ',
     'cardCreated': 'የታካሚ ካርድ ቁጥር',
+    'registrationApproved': 'ምዝገባው ተፈቅዷል። የOPD ምርጫ አሁን ይከፈታል።',
+    'paymentSentToFinance': 'የክፍያ ትራንዛክሽን ለFinance ማረጋገጫ ተልኳል። የካርድ ቁጥር:',
     'cardNotFound': 'ለዚህ ካርድ ቁጥር የታካሚ መረጃ አልተገኘም።',
     'cardCategoryMismatch': 'ይህ ካርድ ከተመረጠው ምድብ ጋር አይዛመድም።',
     'invalidDetails': 'ፎርሙን በአንድ ቋንቋ ሙሉ ያሙሉ፣ ወይም በሁለቱም ቋንቋዎች ሙሉ ያሙሉ፤ አያዋህዱ።',
