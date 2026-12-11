@@ -21,6 +21,26 @@
             const cacheNames = await caches.keys();
             await Promise.all(cacheNames.map((name) => caches.delete(name)));
           }
+          if ('indexedDB' in window) {
+            const databases =
+              typeof indexedDB.databases === 'function'
+                ? await indexedDB.databases()
+                : [];
+            await Promise.all(
+              databases
+                .map((database) => database.name)
+                .filter(Boolean)
+                .map(
+                  (name) =>
+                    new Promise((resolve) => {
+                      const request = indexedDB.deleteDatabase(name);
+                      request.addEventListener('success', resolve);
+                      request.addEventListener('error', resolve);
+                      request.addEventListener('blocked', resolve);
+                    })
+                )
+            );
+          }
           sessionStorage.clear();
           localStorage.clear();
           document.getElementById('message').textContent =
