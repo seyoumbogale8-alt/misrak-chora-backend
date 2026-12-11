@@ -299,8 +299,8 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
         );
         await FirebaseAuth.instance.signInWithCredential(credential);
       }
-    } on FirebaseAuthException {
-      _showError();
+    } on FirebaseAuthException catch (error) {
+      _showError(error.code);
     } on Exception {
       _showError();
     } finally {
@@ -362,10 +362,13 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     label: const Text('0252115095'),
   );
 
-  void _showError() {
+  void _showError([String? code]) {
     if (!mounted) return;
+    final message = code == null
+        ? _text('error')
+        : '${_text('error')} ($code)';
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(_text('error'))));
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _showApiError(String code) {
@@ -690,7 +693,11 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_text('title'))),
+      appBar: AppBar(
+        title: Text(_text('title')),
+        backgroundColor: const Color(0xFF1D4ED8),
+        foregroundColor: Colors.white,
+      ),
       body: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.authStateChanges(),
         builder: (context, snapshot) {
@@ -702,35 +709,89 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
             return Center(child: Text(_text('error')));
           }
           if (user == null) {
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_text('intro'), textAlign: TextAlign.center),
-                      const SizedBox(height: 20),
-                      FilledButton.icon(
-                        onPressed: _signingIn ? null : _signIn,
-                        icon: _signingIn
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.login),
-                        label: Text(_text('google')),
-                      ),
-                      const SizedBox(height: 12),
-                      _callHospitalButton(),
-                    ],
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: 0.12,
+                    child: Image.asset('assets/logo.jpg', fit: BoxFit.cover),
                   ),
                 ),
-              ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          const Color(0xFF1D4ED8).withValues(alpha: 0.88),
+                          Colors.white.withValues(alpha: 0.94),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Card(
+                      margin: const EdgeInsets.all(24),
+                      elevation: 8,
+                      color: Colors.white,
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Image.asset(
+                              'assets/logo.jpg',
+                              height: 96,
+                              fit: BoxFit.contain,
+                            ),
+                            const SizedBox(height: 20),
+                            Text(
+                              _text('intro'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Color(0xFF1E3A8A),
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1D4ED8),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                ),
+                                onPressed: _signingIn ? null : _signIn,
+                                icon: _signingIn
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.login),
+                                label: Text(_text('google')),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            _callHospitalButton(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             );
           }
 

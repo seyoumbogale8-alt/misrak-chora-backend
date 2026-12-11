@@ -12,7 +12,20 @@
           "package_name": "com.example.east_command_hospital_ai"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "1064240536304-bqv9dhtd17jdcgfs3t08a0tne37nl2nj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.east_command_hospital_ai",
+            "certificate_hash": "8cb71402a9cae6743d444ce4e4754dba3cee08db"
+          }
+        },
+        {
+          "client_id": "1064240536304-14soircmk5qbi6gee0ohv1sqcq61hm2e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDZ8yLBwKdmd71uOTLJJPWmIUH2z2cVnEo"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1064240536304-14soircmk5qbi6gee0ohv1sqcq61hm2e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
