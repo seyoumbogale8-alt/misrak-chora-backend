@@ -45,7 +45,9 @@
           localStorage.clear();
           document.getElementById('message').textContent =
             'Reset complete. Opening the latest app...';
-          window.location.replace('/?cache-reset=1');
+          window.location.replace(
+            `/?cache-reset=1&v=${Date.now()}`
+          );
         } catch (error) {
           document.getElementById('message').textContent =
             'Could not reset the app cache. Clear site data in browser settings and retry.';
