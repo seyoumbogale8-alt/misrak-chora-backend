@@ -131,6 +131,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /patient_profiles/{cardNumber} {
+      allow read, write: if false;
+    }
+
     match /doctor_unit_orders/{orderId} {
       allow get, list: if activeDoctor()
         && resource.data.doctorUid == request.auth.uid;
@@ -338,7 +342,8 @@ service cloud.firestore {
           'military_family',
           'civil_service_staff',
           'retiree',
-          'board_member'
+          'board_member',
+          'pension_board'
         ]
         && request.resource.data.userEmail is string
         && request.resource.data.userEmail.size() <= 320

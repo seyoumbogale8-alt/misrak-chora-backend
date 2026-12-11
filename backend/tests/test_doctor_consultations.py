@@ -350,6 +350,156 @@ class DoctorConsultationRouteTests(unittest.TestCase):
         self.assertEqual(department["location_en"], "Ground floor")
         self.assertEqual(department["location_am"], "የመሬት ወለል")
 
+    def test_patient_new_private_registration_creates_pending_request(self):
+        database = _FakeAdminDatabase()
+        auth_client = _FakeAuth("patient-1")
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(auth_client, database),
+        ):
+            response = self.client.post(
+                "/api/patient/eligibility",
+                headers={"Authorization": "Bearer test-token"},
+                json={
+                    "category": "private_patient",
+                    "formLanguage": "both",
+                    "paymentReference": "TX-123",
+                    "patientData": {
+                        "fullNameEn": "Demo Patient",
+                        "fullNameAm": "የሙከራ ታካሚ",
+                        "age": 30,
+                        "gender": "female",
+                        "regionEn": "Addis Ababa",
+                        "regionAm": "አዲስ አበባ",
+                        "zoneEn": "Central",
+                        "zoneAm": "መሀል",
+                        "woredaEn": "Woreda 1",
+                        "woredaAm": "ወረዳ 1",
+                        "kebeleEn": "Kebele 1",
+                        "kebeleAm": "ቀበሌ 1",
+                        "phone": "+251911111111",
+                    },
+                },
+            )
+
+        self.assertEqual(response.status_code, 201)
+        card_number = response.get_json()["cardNumber"]
+        profile = (
+            database.collection("patient_profiles")
+            .document(card_number)
+            .data
+        )
+        self.assertEqual(profile["category"], "private_patient")
+        request = (
+            database.collection("consultation_requests")
+            .document(response.get_json()["requestId"])
+            .data
+        )
+        self.assertEqual(request["status"], "pending")
+        self.assertEqual(request["paymentReference"], "TX-123")
+
+    def test_patient_mixed_language_form_is_rejected(self):
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("patient-1"), _FakeAdminDatabase()),
+        ):
+            response = self.client.post(
+                "/api/patient/eligibility",
+                headers={"Authorization": "Bearer test-token"},
+                json={
+                    "category": "private_patient",
+                    "formLanguage": "en",
+                    "paymentReference": "TX-123",
+                    "patientData": {
+                        "fullNameEn": "Demo Patient",
+                        "fullNameAm": "የሙከራ ታካሚ",
+                        "age": 30,
+                        "gender": "female",
+                        "regionEn": "Addis Ababa",
+                        "zoneEn": "Central",
+                        "woredaEn": "Woreda 1",
+                        "kebeleEn": "Kebele 1",
+                        "phone": "+251911111111",
+                    },
+                },
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "invalid_patient_details")
+
+    def test_patient_card_lookup_creates_approved_request(self):
+        database = _FakeAdminDatabase()
+        database.collection("patient_profiles").document("12345678").create(
+            {
+                "uid": "old-patient",
+                "category": "civil_service_staff",
+                "cardNumber": "12345678",
+                "formLanguage": "en",
+                "profile": {
+                    "formLanguage": "en",
+                    "fullNameEn": "Demo Civil Staff",
+                    "phone": "+251911111111",
+                },
+            }
+        )
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("patient-1"), database),
+        ):
+            response = self.client.post(
+                "/api/patient/card-lookup",
+                headers={"Authorization": "Bearer test-token"},
+                json={
+                    "category": "civil_service_staff",
+                    "cardNumber": "12345678",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        request = (
+            database.collection("consultation_requests")
+            .document(response.get_json()["requestId"])
+            .data
+        )
+        self.assertEqual(request["status"], "approved")
+        self.assertEqual(request["eligibilityCard"], "12345678")
+
+    def test_patient_opd_options_only_include_active_doctor_departments(self):
+        database = _FakeAdminDatabase()
+        database.collection("consultation_requests").document("r1").create(
+            {"uid": "patient-1", "status": "approved"}
+        )
+        database.collection("departments").document("opd_1").create(
+            {"name_en": "OPD 1", "active": True}
+        )
+        database.collection("departments").document("laboratory").create(
+            {"name_en": "Laboratory", "active": True}
+        )
+        database.collection("doctors").document("doctor-1").create(
+            {
+                "active": True,
+                "displayName": "Demo Doctor",
+                "departmentIds": ["opd_1"],
+            }
+        )
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("patient-1"), database),
+        ):
+            response = self.client.get(
+                "/api/patient/opd-options",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        options = response.get_json()["options"]
+        self.assertEqual([option["id"] for option in options], ["opd_1"])
+        self.assertEqual(options[0]["doctors"][0]["displayName"], "Demo Doctor")
+
     def test_ict_admin_creates_doctor_from_specialty_not_department_list(self):
         database = _FakeAdminDatabase()
         database.collection("departments").document("opd").create(
@@ -814,6 +964,7 @@ class DoctorConsultationRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(request_ref.data["verifiedAmount"], 425.5)
         self.assertEqual(request_ref.data["paymentStatus"], "verified")
+        self.assertEqual(request_ref.data["status"], "approved")
         self.assertEqual(request_ref.data["financeReviewerUid"], "finance-1")
         self.assertNotIn("userName", response.get_json())
 

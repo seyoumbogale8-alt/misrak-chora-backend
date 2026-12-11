@@ -42,6 +42,50 @@ class DoctorConsultationsApi {
     },
   );
 
+  Future<Map<String, dynamic>> submitPatientEligibility({
+    required String idToken,
+    required String category,
+    required String formLanguage,
+    required Map<String, Object?> patientData,
+    String? paymentReference,
+  }) => _send(
+    'POST',
+    '/api/patient/eligibility',
+    idToken: idToken,
+    body: {
+      'category': category,
+      'formLanguage': formLanguage,
+      'patientData': patientData,
+      'paymentReference': ?paymentReference,
+    },
+  );
+
+  Future<Map<String, dynamic>> lookupPatientCard({
+    required String idToken,
+    required String category,
+    required String cardNumber,
+  }) => _send(
+    'POST',
+    '/api/patient/card-lookup',
+    idToken: idToken,
+    body: {'category': category, 'cardNumber': cardNumber},
+  );
+
+  Future<List<Map<String, dynamic>>> getOpdOptions({
+    required String idToken,
+  }) async {
+    final result = await _send(
+      'GET',
+      '/api/patient/opd-options',
+      idToken: idToken,
+    );
+    final options = result['options'];
+    if (options is! List) {
+      throw const FormatException('Invalid OPD options response');
+    }
+    return options.whereType<Map<String, dynamic>>().toList();
+  }
+
   Future<Map<String, dynamic>> getSession({required String idToken}) =>
       _send('GET', '/api/session', idToken: idToken);
 

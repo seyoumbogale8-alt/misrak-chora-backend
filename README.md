@@ -43,6 +43,16 @@ Patient eligibility requests remain pending until authorized hospital staff
 verify the payment reference or membership card. An approved request is
 required before the backend accepts a consultation request.
 
+After Google sign-in, the patient eligibility form supports existing-card
+lookup or new registration. The form language may be Amharic only, English
+only, or both complete language sets; mixed-language fields are rejected.
+New private patients submit a payment transaction reference to Finance.
+Finance verification automatically approves the request and advances the
+patient to OPD selection. Existing cards and non-private categories are
+approved through their card lookup. The OPD step lists only active
+doctor-assigned OPD 1, 2, 3, Dental, Eye, Hypertension/DM, and Psychiatry
+options returned by the backend.
+
 ## Doctor portal and department consultations
 
 Patients choose a department and submit either a text consultation or an

@@ -66,6 +66,96 @@ _DEPARTMENT_FIELDS = (
     "location_en",
     "location_am",
 )
+_PATIENT_CATEGORIES = {
+    "private_patient",
+    "military_member",
+    "military_family",
+    "civil_service_staff",
+    "pension_board",
+    "retiree",
+    "board_member",
+}
+_PATIENT_LANGUAGE_FIELDS = {
+    "fullName",
+    "region",
+    "zone",
+    "woreda",
+    "kebele",
+    "rank",
+    "corps",
+    "division",
+    "birthPlace",
+    "cardIssue",
+}
+_PATIENT_REQUIRED_FIELDS = {
+    "private_patient": {
+        "fullName",
+        "age",
+        "gender",
+        "region",
+        "zone",
+        "woreda",
+        "kebele",
+        "phone",
+    },
+    "military_member": {
+        "membershipNumber",
+        "fullName",
+        "rank",
+        "age",
+        "corps",
+        "division",
+        "gender",
+        "birthPlace",
+        "phone",
+    },
+    "civil_service_staff": {
+        "fullName",
+        "age",
+        "gender",
+        "region",
+        "zone",
+        "woreda",
+        "kebele",
+        "phone",
+    },
+    "pension_board": {
+        "cardIssue",
+        "rank",
+        "fullName",
+        "age",
+        "gender",
+        "region",
+        "zone",
+        "woreda",
+        "kebele",
+        "phone",
+    },
+    "retiree": {
+        "cardIssue",
+        "rank",
+        "fullName",
+        "age",
+        "gender",
+        "region",
+        "zone",
+        "woreda",
+        "kebele",
+        "phone",
+    },
+    "board_member": {
+        "cardIssue",
+        "rank",
+        "fullName",
+        "age",
+        "gender",
+        "region",
+        "zone",
+        "woreda",
+        "kebele",
+        "phone",
+    },
+}
 _DOCTOR_SPECIALTY_DEPARTMENT_CANDIDATES = {
     "general_practitioner": ("general_practitioner", "opd"),
     "internal_medicine": ("internal_medicine", "inpatient"),
@@ -169,9 +259,170 @@ def _json_object():
     return body if isinstance(body, dict) else None
 
 
+def _language_field_value(data, field, language):
+    key = f"{field}{'Am' if language == 'am' else 'En'}"
+    value = data.get(key)
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if language == "am":
+        valid = bool(re.search(r"[ሀ-፼]", value)) and not re.search(
+            r"[A-Za-z]", value
+        )
+    else:
+        valid = bool(re.search(r"[A-Za-z]", value)) and not re.search(
+            r"[ሀ-፼]", value
+        )
+    return value if valid else None
+
+
+def _patient_form_values(body):
+    if not isinstance(body, dict):
+        return None
+    category = body.get("category")
+    form_language = body.get("formLanguage")
+    data = body.get("patientData")
+    if (
+        category not in _PATIENT_CATEGORIES
+        or category == "military_family"
+        or form_language not in {"am", "en", "both"}
+        or not isinstance(data, dict)
+    ):
+        return None
+
+    required_fields = _PATIENT_REQUIRED_FIELDS.get(category)
+    if required_fields is None:
+        return None
+
+    values = {"formLanguage": form_language}
+    for field in required_fields:
+        if field in _PATIENT_LANGUAGE_FIELDS:
+            am_value = _language_field_value(data, field, "am")
+            en_value = _language_field_value(data, field, "en")
+            if form_language in {"am", "both"} and am_value is None:
+                return None
+            if form_language in {"en", "both"} and en_value is None:
+                return None
+            if (
+                form_language == "am"
+                and isinstance(data.get(f"{field}En"), str)
+                and data.get(f"{field}En").strip()
+            ):
+                return None
+            if (
+                form_language == "en"
+                and isinstance(data.get(f"{field}Am"), str)
+                and data.get(f"{field}Am").strip()
+            ):
+                return None
+            if form_language in {"am", "both"}:
+                values[f"{field}Am"] = am_value
+            if form_language in {"en", "both"}:
+                values[f"{field}En"] = en_value
+            continue
+
+        value = data.get(field)
+        if field == "age":
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 1
+                or value > 120
+            ):
+                return None
+            values[field] = value
+        elif field == "gender":
+            if value not in {"male", "female", "other"}:
+                return None
+            values[field] = value
+        elif field == "phone":
+            if (
+                not isinstance(value, str)
+                or not re.fullmatch(r"[0-9+() -]{7,25}", value.strip())
+            ):
+                return None
+            values[field] = value.strip()
+        else:
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value.strip()) > 80
+            ):
+                return None
+            values[field] = value.strip()
+
+    if category == "private_patient":
+        payment_reference = body.get("paymentReference")
+        if (
+            not isinstance(payment_reference, str)
+            or not payment_reference.strip()
+            or len(payment_reference.strip()) > 100
+        ):
+            return None
+        values["paymentReference"] = payment_reference.strip()
+
+    return values
+
+
 def _approved_patient(db, uid):
     requests = db.collection("consultation_requests").where("uid", "==", uid).stream()
     return any(document.to_dict().get("status") == "approved" for document in requests)
+
+
+def _patient_display_name(profile):
+    form_language = profile.get("formLanguage")
+    if form_language == "am":
+        return profile.get("fullNameAm") or profile.get("fullNameEn") or ""
+    if form_language == "en":
+        return profile.get("fullNameEn") or profile.get("fullNameAm") or ""
+    return profile.get("fullNameEn") or profile.get("fullNameAm") or ""
+
+
+def _generate_patient_card(db):
+    for _ in range(20):
+        card_number = str(secrets.randbelow(90000000) + 10000000)
+        if not db.collection("patient_profiles").document(card_number).get().exists:
+            return card_number
+    return None
+
+
+def _create_patient_request(
+    db,
+    claims,
+    category,
+    card_number,
+    profile,
+    source,
+    payment_reference=None,
+):
+    request_id = uuid.uuid4().hex
+    status = "pending" if category == "private_patient" else "approved"
+    request_data = {
+        "uid": claims["uid"],
+        "userEmail": claims.get("email", ""),
+        "userName": _patient_display_name(profile),
+        "contactPhone": profile.get("phone", ""),
+        "category": category,
+        "status": status,
+        "createdAt": firestore.SERVER_TIMESTAMP,
+        "patientCardNumber": card_number,
+        "formLanguage": profile.get("formLanguage", "am"),
+        "patientProfile": profile,
+        "source": source,
+    }
+    if category == "private_patient":
+        request_data.update(
+            {
+                "paymentReference": payment_reference,
+                "paymentStatus": "pending",
+            }
+        )
+    else:
+        request_data["eligibilityCard"] = card_number
+    db.collection("consultation_requests").document(request_id).set(request_data)
+    return request_id, status
 
 
 def _has_only_unit_role(claims, role):
@@ -225,6 +476,51 @@ def _doctor_request_error(claims, db):
     if not _has_only_unit_role(claims, "doctor") or not _doctor_profile(db, uid):
         return jsonify({"error": "doctor_account_required"}), 403
     return None
+
+
+def _opd_department_kind(department_id, data):
+    normalized = " ".join(
+        [
+            department_id.lower(),
+            str(data.get("name_en", "")).lower(),
+            str(data.get("name_am", "")),
+        ]
+    )
+    if re.search(r"(?:^|[_ -])opd[_ -]?[123](?:$|[_ -])", normalized):
+        match = re.search(r"opd[_ -]?([123])", normalized)
+        return f"normal_{match.group(1)}" if match else None
+    if re.search(r"dental|tooth|teeth|ጥርስ", normalized):
+        return "dental"
+    if re.search(r"ophthalm|eye|ዓይን", normalized):
+        return "ophthalmology"
+    if re.search(r"hypertension|diabetes|\\bdm\\b|ሃይፐርቴንሽን|ዲኤም", normalized):
+        return "hypertension_dm"
+    if re.search(r"psychiat|mental|ሳይካትሪ", normalized):
+        return "psychiatry"
+    return None
+
+
+def _opd_option(department_id, data, doctors):
+    kind = _opd_department_kind(department_id, data)
+    if kind is None:
+        return None
+    active_doctors = [
+        {
+            "uid": doctor["uid"],
+            "displayName": doctor["displayName"],
+        }
+        for doctor in doctors
+        if department_id in doctor["departmentIds"]
+    ]
+    if not active_doctors:
+        return None
+    return {
+        "id": department_id,
+        "kind": kind,
+        "name_en": data.get("name_en", department_id),
+        "name_am": data.get("name_am", department_id),
+        "doctors": active_doctors,
+    }
 
 
 def _unit_order_collection(unit):
@@ -501,6 +797,125 @@ def manage_unit_roles():
     return jsonify({"uid": user.uid, "role": role, "enabled": enabled})
 
 
+@doctor_consultations.route("/api/patient/eligibility", methods=["POST"])
+def create_patient_eligibility():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    auth_client, db = identity
+    if not _is_patient_account(claims):
+        return jsonify({"error": "patient_account_required"}), 403
+
+    body = _json_object()
+    values = _patient_form_values(body)
+    if values is None:
+        return jsonify({"error": "invalid_patient_details"}), 400
+    category = body["category"]
+    card_number = _generate_patient_card(db)
+    if card_number is None:
+        return jsonify({"error": "patient_card_generation_failed"}), 503
+
+    profile = dict(values)
+    payment_reference = profile.pop("paymentReference", None)
+    profile_data = {
+        "uid": claims["uid"],
+        "category": category,
+        "cardNumber": card_number,
+        "formLanguage": profile["formLanguage"],
+        "profile": profile,
+        "createdAt": firestore.SERVER_TIMESTAMP,
+    }
+    try:
+        db.collection("patient_profiles").document(card_number).set(profile_data)
+        request_id, status = _create_patient_request(
+            db,
+            claims,
+            category,
+            card_number,
+            profile,
+            "new_registration",
+            payment_reference,
+        )
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not create patient eligibility request")
+        return jsonify({"error": "patient_registration_failed"}), 500
+    return (
+        jsonify(
+            {
+                "requestId": request_id,
+                "cardNumber": card_number,
+                "status": status,
+                "category": category,
+            }
+        ),
+        201,
+    )
+
+
+@doctor_consultations.route("/api/patient/card-lookup", methods=["POST"])
+def lookup_patient_card():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _is_patient_account(claims):
+        return jsonify({"error": "patient_account_required"}), 403
+
+    body = _json_object()
+    card_number = body.get("cardNumber") if body else None
+    category = body.get("category") if body else None
+    if (
+        not isinstance(card_number, str)
+        or not re.fullmatch(r"[A-Za-z0-9-]{2,100}", card_number.strip())
+        or category not in _PATIENT_CATEGORIES
+    ):
+        return jsonify({"error": "invalid_patient_card_lookup"}), 400
+    card_number = card_number.strip().upper()
+    try:
+        profile_snapshot = (
+            db.collection("patient_profiles").document(card_number).get()
+        )
+        if not profile_snapshot.exists:
+            return jsonify({"error": "patient_card_not_found"}), 404
+        profile_data = profile_snapshot.to_dict()
+        profile_category = profile_data.get("category")
+        valid_category = (
+            profile_category == category
+            or (
+                category == "military_family"
+                and profile_category == "military_member"
+            )
+            or (
+                category == "pension_board"
+                and profile_category in {"retiree", "board_member"}
+            )
+        )
+        if not valid_category:
+            return jsonify({"error": "patient_card_category_mismatch"}), 409
+        profile = profile_data.get("profile")
+        if not isinstance(profile, dict):
+            return jsonify({"error": "patient_card_profile_invalid"}), 409
+        request_id, status = _create_patient_request(
+            db,
+            claims,
+            category,
+            card_number,
+            profile,
+            "card_lookup",
+        )
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not look up patient card")
+        return jsonify({"error": "patient_card_lookup_failed"}), 500
+    return jsonify(
+        {
+            "requestId": request_id,
+            "cardNumber": card_number,
+            "status": status,
+            "category": category,
+        }
+    )
+
+
 @doctor_consultations.route("/api/ict/departments", methods=["GET", "POST"])
 def manage_departments():
     identity, claims, error = _request_identity()
@@ -610,6 +1025,60 @@ def list_consultation_requests():
     except exceptions.FirebaseError:
         current_app.logger.exception("Could not list consultation requests")
         return jsonify({"error": "request_store_unavailable"}), 503
+
+
+@doctor_consultations.route("/api/patient/opd-options", methods=["GET"])
+def list_patient_opd_options():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _is_patient_account(claims):
+        return jsonify({"error": "patient_account_required"}), 403
+    if not _approved_patient(db, claims["uid"]):
+        return jsonify({"error": "consultation_access_not_approved"}), 403
+
+    try:
+        doctors = []
+        for document in db.collection("doctors").stream():
+            data = document.to_dict()
+            if data.get("active") is not True:
+                continue
+            department_ids = data.get("departmentIds")
+            if not isinstance(department_ids, list):
+                continue
+            doctors.append(
+                {
+                    "uid": document.id,
+                    "displayName": data.get("displayName", ""),
+                    "departmentIds": [
+                        item for item in department_ids if isinstance(item, str)
+                    ],
+                }
+            )
+
+        options = []
+        for document in db.collection("departments").stream():
+            data = document.to_dict()
+            if data.get("active") is False:
+                continue
+            option = _opd_option(document.id, data, doctors)
+            if option is not None:
+                options.append(option)
+        order = {
+            "normal_1": 0,
+            "normal_2": 1,
+            "normal_3": 2,
+            "dental": 3,
+            "ophthalmology": 4,
+            "hypertension_dm": 5,
+            "psychiatry": 6,
+        }
+        options.sort(key=lambda item: order.get(item["kind"], 99))
+        return jsonify({"options": options})
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not load patient OPD options")
+        return jsonify({"error": "opd_options_unavailable"}), 503
 
 
 @doctor_consultations.route(
@@ -1036,6 +1505,7 @@ def review_payment_verification(request_id):
                 "verifiedAmount": float(amount) if amount is not None else None,
                 "financeReviewedAt": firestore.SERVER_TIMESTAMP,
                 "financeReviewerUid": claims["uid"],
+                "status": "approved" if status == "verified" else "rejected",
             },
         )
         return "updated"

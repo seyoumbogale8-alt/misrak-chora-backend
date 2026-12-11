@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/doctor_consultations_api.dart';
 import 'consultation_conversation_screen.dart';
+import 'patient_eligibility_form.dart';
 
 class ConsultationAccessScreen extends StatefulWidget {
   const ConsultationAccessScreen({super.key, required this.languageCode});
@@ -258,26 +259,21 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     },
   };
 
-  final _formKey = GlobalKey<FormState>();
-  final _referenceController = TextEditingController();
-  final _phoneController = TextEditingController();
   final _messageController = TextEditingController();
   final _preferredTimeController = TextEditingController();
   final _api = DoctorConsultationsApi();
-  String _category = 'private_patient';
   String? _departmentId;
   String _consultationType = 'text_chat';
-  bool _hasConsented = false;
   bool _signingIn = false;
   bool _submitting = false;
+  Future<List<Map<String, dynamic>>>? _opdOptionsFuture;
+  String? _opdOptionsUid;
 
   String _text(String key) =>
       (_copy[widget.languageCode] ?? _copy['en']!)[key] ?? key;
 
   @override
   void dispose() {
-    _referenceController.dispose();
-    _phoneController.dispose();
     _messageController.dispose();
     _preferredTimeController.dispose();
     _api.close();
@@ -308,39 +304,6 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     }
   }
 
-  Future<void> _submitRequest(User user) async {
-    if (!_formKey.currentState!.validate() || !_hasConsented) return;
-
-    setState(() => _submitting = true);
-    try {
-      final request = <String, Object?>{
-        'uid': user.uid,
-        'userEmail': user.email ?? '',
-        'userName': user.displayName ?? '',
-        'contactPhone': _phoneController.text.trim(),
-        'category': _category,
-        'status': 'pending',
-        'createdAt': FieldValue.serverTimestamp(),
-      };
-      final reference = _referenceController.text.trim();
-      if (_category == 'private_patient') {
-        request['paymentReference'] = reference;
-      } else {
-        request['eligibilityCard'] = reference;
-      }
-
-      await FirebaseFirestore.instance
-          .collection('consultation_requests')
-          .add(request);
-    } on FirebaseException {
-      _showError();
-    } on Exception {
-      _showError();
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
   Future<void> _callHospital() async {
     try {
       final launched = await launchUrl(Uri(scheme: 'tel', path: '0252115095'));
@@ -364,9 +327,7 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
 
   void _showError([String? code]) {
     if (!mounted) return;
-    final message = code == null
-        ? _text('error')
-        : '${_text('error')} ($code)';
+    final message = code == null ? _text('error') : '${_text('error')} ($code)';
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
@@ -391,6 +352,7 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
           .showSnackBar(SnackBar(content: Text(_text('required'))));
       return;
     }
+
     if (_consultationType == 'appointment' && preferredTime.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(_text('appointmentRequired'))));
@@ -436,105 +398,37 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     }
   }
 
-  Widget _buildEligibilityForm(User user) {
-    final isPrivate = _category == 'private_patient';
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            shrinkWrap: true,
-            children: [
-              Text(_text('intro')),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: _callHospitalButton(),
-              ),
-              const SizedBox(height: 20),
-              DropdownButtonFormField<String>(
-                initialValue: _category,
-                decoration: InputDecoration(labelText: _text('category')),
-                items: _categories(),
-                onChanged: (value) {
-                  if (value != null) setState(() => _category = value);
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _referenceController,
-                decoration: InputDecoration(
-                  labelText: isPrivate
-                      ? _text('transaction')
-                      : _category == 'military_family'
-                      ? _text('familyCard')
-                      : _text('card'),
-                ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? _text('required')
-                    : null,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                decoration: InputDecoration(labelText: _text('phone')),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? _text('required')
-                    : null,
-              ),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _hasConsented,
-                onChanged: (value) =>
-                    setState(() => _hasConsented = value ?? false),
-                title: Text(_text('consent')),
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _submitting || !_hasConsented
-                    ? null
-                    : () => _submitRequest(user),
-                child: _submitting
-                    ? const CircularProgressIndicator()
-                    : Text(_text('submit')),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () async {
-                    await GoogleSignIn().signOut();
-                    await FirebaseAuth.instance.signOut();
-                  },
-                  child: Text(_text('signOut')),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  Future<List<Map<String, dynamic>>> _opdOptions(User user) {
+    if (_opdOptionsUid != user.uid || _opdOptionsFuture == null) {
+      _opdOptionsUid = user.uid;
+      _opdOptionsFuture = _loadOpdOptions(user);
+    }
+    return _opdOptionsFuture!;
   }
 
+  Future<List<Map<String, dynamic>>> _loadOpdOptions(User user) async {
+    final token = await user.getIdToken();
+    if (token == null) throw StateError('Missing Firebase ID token');
+    return _api.getOpdOptions(idToken: token);
+  }
+
+  Widget _buildEligibilityForm(User user) =>
+      PatientEligibilityForm(user: user, languageCode: widget.languageCode);
+
   Widget _buildConsultationComposer(User user) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('departments').snapshots(),
-      builder: (context, departmentSnapshot) {
-        if (departmentSnapshot.hasError) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _opdOptions(user),
+      builder: (context, optionsSnapshot) {
+        if (optionsSnapshot.hasError) {
           return Center(child: Text(_text('error')));
         }
-        if (!departmentSnapshot.hasData) {
+        if (!optionsSnapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
 
-        final departments = departmentSnapshot.data!.docs
-            .where((doc) => doc.data()['active'] != false)
-            .toList();
-        final selectedId = departments.any((doc) => doc.id == _departmentId)
+        final options = optionsSnapshot.data!;
+        final selectedId =
+            options.any((option) => option['id'] == _departmentId)
             ? _departmentId
             : null;
         return ListView(
@@ -542,7 +436,7 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
           children: [
             Text(_text('approved')),
             const SizedBox(height: 16),
-            if (departments.isEmpty)
+            if (options.isEmpty)
               Text(_text('noDepartments'))
             else
               DropdownButtonFormField<String>(
@@ -550,15 +444,11 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
                 decoration: InputDecoration(labelText: _text('department')),
                 hint: Text(_text('selectDepartment')),
                 items: [
-                  for (final department in departments)
+                  for (final option in options)
                     DropdownMenuItem(
-                      value: department.id,
+                      value: option['id'].toString(),
                       child: Text(
-                        (department.data()['name_${widget.languageCode}'] ??
-                                department.data()['name_en'] ??
-                                department.data()['name_am'] ??
-                                department.id)
-                            .toString(),
+                        '${option['name_${widget.languageCode}'] ?? option['name_en'] ?? option['name_am'] ?? option['id']} — ${(option['doctors'] as List<dynamic>).map((doctor) => doctor['displayName']).join(', ')}',
                       ),
                     ),
                 ],
@@ -680,15 +570,6 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       },
     );
   }
-
-  List<DropdownMenuItem<String>> _categories() => [
-    DropdownMenuItem(value: 'private_patient', child: Text(_text('private'))),
-    DropdownMenuItem(value: 'military_member', child: Text(_text('military'))),
-    DropdownMenuItem(value: 'military_family', child: Text(_text('family'))),
-    DropdownMenuItem(value: 'civil_service_staff', child: Text(_text('civil'))),
-    DropdownMenuItem(value: 'retiree', child: Text(_text('retired'))),
-    DropdownMenuItem(value: 'board_member', child: Text(_text('board'))),
-  ];
 
   @override
   Widget build(BuildContext context) {
