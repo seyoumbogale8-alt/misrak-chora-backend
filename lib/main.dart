@@ -46,6 +46,12 @@ class MisrakChoraApp extends StatelessWidget {
       initialRoute: '/',
       onGenerateRoute: (settings) {
         final path = Uri.tryParse(settings.name ?? '/')?.path ?? '/';
+        if (path == '/consultation') {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const ConsultationAccessScreen(languageCode: 'en'),
+          );
+        }
         const roleRoutes = {
           '/doctor': 'doctor',
           '/doctor-login': 'doctor',
