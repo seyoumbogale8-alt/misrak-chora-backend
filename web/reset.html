@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reset Misrak Chora app cache</title>
+  </head>
+  <body>
+    <p id="message">Resetting the app cache...</p>
+    <script>
+      (async () => {
+        try {
+          if ('serviceWorker' in navigator) {
+            const registrations =
+              await navigator.serviceWorker.getRegistrations();
+            await Promise.all(
+              registrations.map((registration) => registration.unregister())
+            );
+          }
+          if ('caches' in window) {
+            const cacheNames = await caches.keys();
+            await Promise.all(cacheNames.map((name) => caches.delete(name)));
+          }
+          sessionStorage.clear();
+          localStorage.clear();
+          document.getElementById('message').textContent =
+            'Reset complete. Opening the latest app...';
+          window.location.replace('/?cache-reset=1');
+        } catch (error) {
+          document.getElementById('message').textContent =
+            'Could not reset the app cache. Clear site data in browser settings and retry.';
+          console.error(error);
+        }
+      })();
+    </script>
+  </body>
+</html>
