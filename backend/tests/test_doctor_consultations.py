@@ -27,6 +27,18 @@ class _FakeAuth:
     def set_custom_user_claims(self, _uid, claims):
         self.custom_claims = dict(claims)
 
+    def create_user(self, email, password, display_name):
+        return SimpleNamespace(
+            uid="created-doctor",
+            email=email,
+            custom_claims={},
+            display_name=display_name,
+            password=password,
+        )
+
+    def delete_user(self, _uid):
+        return None
+
 
 class _FakeStaffAuth(_FakeAuth):
     def __init__(
@@ -135,6 +147,12 @@ class _FakeTransaction:
 
     def create(self, reference, data):
         reference.create(data)
+
+    def set(self, reference, data):
+        reference.set(data)
+
+    def commit(self):
+        return None
 
 
 class _FakeAdminDatabase:
@@ -331,6 +349,70 @@ class DoctorConsultationRouteTests(unittest.TestCase):
         self.assertEqual(department["id"], "emergency")
         self.assertEqual(department["location_en"], "Ground floor")
         self.assertEqual(department["location_am"], "የመሬት ወለል")
+
+    def test_ict_admin_creates_doctor_from_specialty_not_department_list(self):
+        database = _FakeAdminDatabase()
+        database.collection("departments").document("opd").create(
+            {"name_en": "OPD", "active": True}
+        )
+        auth_client = _FakeAuth("ict-owner")
+        with patch.dict(os.environ, {"ICT_ADMIN_UID": "ict-owner"}):
+            with patch.object(
+                consultation_api,
+                "_firebase_services",
+                return_value=(auth_client, database),
+            ):
+                with patch.object(
+                    consultation_api.firestore,
+                    "transactional",
+                    side_effect=lambda function: function,
+                ):
+                    response = self.client.post(
+                        "/api/ict/doctors",
+                        headers={"Authorization": "Bearer test-token"},
+                        json={
+                            "username": "demo-doctor",
+                            "temporaryPassword": "a-strong-password",
+                            "displayName": "Demo Doctor",
+                            "licenseNumber": "LIC-123",
+                            "specialty": "general_practitioner",
+                        },
+                    )
+
+        self.assertEqual(response.status_code, 201)
+        profile = (
+            database.collection("doctors")
+            .document("created-doctor")
+            .data
+        )
+        self.assertEqual(profile["specialty"], "general_practitioner")
+        self.assertEqual(profile["departmentIds"], ["opd"])
+        self.assertEqual(
+            response.get_json()["specialty"],
+            "general_practitioner",
+        )
+
+    def test_ict_admin_rejects_unknown_doctor_specialty(self):
+        auth_client = _FakeAuth("ict-owner")
+        with patch.dict(os.environ, {"ICT_ADMIN_UID": "ict-owner"}):
+            with patch.object(
+                consultation_api,
+                "_firebase_services",
+                return_value=(auth_client, _FakeAdminDatabase()),
+            ):
+                response = self.client.post(
+                    "/api/ict/doctors",
+                    headers={"Authorization": "Bearer test-token"},
+                    json={
+                        "username": "demo-doctor",
+                        "temporaryPassword": "a-strong-password",
+                        "displayName": "Demo Doctor",
+                        "licenseNumber": "LIC-123",
+                        "specialty": "unknown_specialty",
+                    },
+                )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "invalid_doctor_details")
 
     def test_ict_admin_can_review_a_pending_patient_request(self):
         database = _FakeAdminDatabase()

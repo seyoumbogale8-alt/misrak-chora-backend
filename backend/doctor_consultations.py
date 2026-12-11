@@ -66,6 +66,18 @@ _DEPARTMENT_FIELDS = (
     "location_en",
     "location_am",
 )
+_DOCTOR_SPECIALTY_DEPARTMENT_CANDIDATES = {
+    "general_practitioner": ("general_practitioner", "opd"),
+    "internal_medicine": ("internal_medicine", "inpatient"),
+    "pediatrics": ("pediatrics", "inpatient"),
+    "surgery": ("surgery", "operation"),
+    "ob_gyn": ("ob_gyn",),
+    "emergency_medicine": ("emergency_medicine", "emergency"),
+    "orthopedics": ("orthopedics", "operation"),
+    "ophthalmology": ("ophthalmology", "opd"),
+    "dermatology": ("dermatology", "opd"),
+    "dental": ("dental", "opd"),
+}
 
 
 def _doctor_available(data):
@@ -181,6 +193,31 @@ def _is_patient_account(claims):
 def _doctor_profile(db, uid):
     profile = db.collection("doctors").document(uid).get()
     return profile if profile.exists and profile.to_dict().get("active") is True else None
+
+
+def _doctor_department_ids(db, specialty):
+    if not isinstance(specialty, str):
+        return None
+    candidates = _DOCTOR_SPECIALTY_DEPARTMENT_CANDIDATES.get(specialty)
+    if candidates is None:
+        return None
+
+    active_departments = []
+    for document in db.collection("departments").stream():
+        data = document.to_dict()
+        if data.get("active") is False:
+            continue
+        active_departments.append(document.id)
+
+    for candidate in candidates:
+        for department_id in active_departments:
+            if (
+                department_id == candidate
+                or department_id.startswith(candidate)
+                or candidate in department_id
+            ):
+                return [department_id]
+    return []
 
 
 def _doctor_request_error(claims, db):
@@ -1049,6 +1086,7 @@ def manage_doctors():
                     "username": data.get("username", ""),
                     "displayName": data.get("displayName", ""),
                     "departmentIds": data.get("departmentIds", []),
+                    "specialty": data.get("specialty", ""),
                     "licenseNumber": data.get("licenseNumber", ""),
                     "active": data.get("active") is True,
                     "doctorClaim": doctor_claim,
@@ -1067,7 +1105,8 @@ def manage_doctors():
     password = body.get("temporaryPassword")
     display_name = body.get("displayName")
     license_number = body.get("licenseNumber")
-    department_ids = body.get("departmentIds")
+    specialty = body.get("specialty")
+    department_ids = _doctor_department_ids(db, specialty)
     if (
         not username
         or not isinstance(password, str)
@@ -1079,24 +1118,11 @@ def manage_doctors():
         or not isinstance(license_number, str)
         or not license_number.strip()
         or len(license_number.strip()) > 80
-        or not isinstance(department_ids, list)
-        or not department_ids
-        or len(department_ids) > 5
-        or any(not isinstance(item, str) or not item.strip() for item in department_ids)
-        or len(set(department_ids)) != len(department_ids)
+        or department_ids is None
     ):
         return jsonify({"error": "invalid_doctor_details"}), 400
-
-    department_refs = [
-        db.collection("departments").document(department_id.strip())
-        for department_id in department_ids
-    ]
-    department_snapshots = [reference.get() for reference in department_refs]
-    if any(
-        not snapshot.exists or snapshot.to_dict().get("active") is False
-        for snapshot in department_snapshots
-    ):
-        return jsonify({"error": "invalid_department"}), 400
+    if not department_ids:
+        return jsonify({"error": "specialty_department_unavailable"}), 409
 
     username_ref = db.collection("doctor_usernames").document(username)
     if username_ref.get().exists:
@@ -1132,7 +1158,8 @@ def manage_doctors():
                 "username": username,
                 "displayName": display_name.strip(),
                 "licenseNumber": license_number.strip(),
-                "departmentIds": [item.strip() for item in department_ids],
+                "specialty": specialty,
+                "departmentIds": department_ids,
                 "active": True,
                 "mustChangePassword": True,
                 "openConsultationCount": 0,
@@ -1155,7 +1182,8 @@ def manage_doctors():
                 "uid": user.uid,
                 "username": username,
                 "displayName": display_name.strip(),
-                "departmentIds": [item.strip() for item in department_ids],
+                "specialty": specialty,
+                "departmentIds": department_ids,
                 "mustChangePassword": True,
             }
         ),

@@ -62,11 +62,16 @@ contact email addresses.
 
 Open the dedicated `/doctor` route to sign in as a doctor. Open `/ict-admin`
 for ICT administration of doctors, departments, locations, and pending
-eligibility requests. New doctors receive the `doctor: true` custom claim and
-an active `/doctors/{uid}` profile. Existing active doctor profiles can have
-their claim repaired from the doctor list. Department creation and updates
-require both `location_en` and `location_am`; the admin page also flags records
-where either value is missing.
+eligibility requests. The Create doctor account form asks for the doctor's
+specialty, not a hospital department list. Supported specialties are General
+Practitioner, Internal Medicine, Pediatrics, Surgery, OB/GYN, Emergency
+Medicine, Orthopedics, Ophthalmology, Dermatology, and Dental. The backend
+maps each specialty to the matching active hospital department for consultation
+assignment. New doctors receive the `doctor: true` custom claim and an active
+`/doctors/{uid}` profile. Existing active doctor profiles can have their claim
+repaired from the doctor list. Department creation and updates require both
+`location_en` and `location_am`; the admin page also flags records where either
+value is missing.
 
 To grant hospital staff access, the person must first sign in to the app with
 their Google account so the Firebase Auth user exists. In ICT administration,

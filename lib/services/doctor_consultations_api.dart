@@ -96,7 +96,7 @@ class DoctorConsultationsApi {
     required String temporaryPassword,
     required String displayName,
     required String licenseNumber,
-    required List<String> departmentIds,
+    required String specialty,
   }) => _send(
     'POST',
     '/api/ict/doctors',
@@ -106,7 +106,7 @@ class DoctorConsultationsApi {
       'temporaryPassword': temporaryPassword,
       'displayName': displayName,
       'licenseNumber': licenseNumber,
-      'departmentIds': departmentIds,
+      'specialty': specialty,
     },
   );
 

@@ -26,6 +26,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'ይህ መለያ የሐኪም ፈቃድ የለውም።',
     'name': 'ሙሉ ስም',
     'license': 'የሙያ ፈቃድ ቁጥር',
+    'specialty': 'የዶክተር ሙያ',
     'departments': 'የሕክምና ክፍሎች',
     'create': 'የሐኪም መለያ ፍጠር',
     'temporaryPassword': 'ጊዜያዊ የይለፍ ቃል (12+ ቁምፊ)',
@@ -77,6 +78,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'This account does not have doctor access.',
     'name': 'Full name',
     'license': 'Professional license number',
+    'specialty': 'Doctor specialty',
     'departments': 'Departments',
     'create': 'Create doctor account',
     'temporaryPassword': 'Temporary password (12+ characters)',
@@ -133,6 +135,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'እዚ መለለዪ ፍቓድ ሓኪም የብሉን።',
     'name': 'ምሉእ ስም',
     'license': 'ቁጽሪ ፍቓድ ሞያ',
+    'specialty': 'ዘርፍ ሓኪም',
     'departments': 'ክፍልታት ሕክምና',
     'create': 'ሕሳብ ሓኪም ፍጠር',
     'temporaryPassword': 'ግዝያዊ መሕለፊ ቃል (12+)',
@@ -172,6 +175,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'Herregni kun hayyama ogeessa fayyaa hin qabu.',
     'name': 'Maqaa guutuu',
     'license': 'Lakkoofsa hayyama ogummaa',
+    'specialty': 'Ogummaa doktarii',
     'departments': 'Kutaa fayyaa',
     'create': 'Herrega ogeessaa uumi',
     'temporaryPassword': 'Jecha darbii yeroo (qubee 12+)',
@@ -210,6 +214,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'Tama account daktarih izin mali.',
     'name': 'Kulli migaq',
     'license': 'License numma',
+    'specialty': 'Akeeka daktarich',
     'departments': 'Daktarih qokolitte',
     'create': 'Daktarih account ab',
     'temporaryPassword': 'Wakti password (12+)',
@@ -249,6 +254,7 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'accessDenied': 'Akoonkani ma laha oggolaanshaha dhakhtar.',
     'name': 'Magaca oo buuxa',
     'license': 'Lambarka ruqsadda xirfadeed',
+    'specialty': 'Takhasuska dhakhtarka',
     'departments': 'Waaxyaha caafimaadka',
     'create': 'Abuur akoon dhakhtar',
     'temporaryPassword': 'Furaha sirta ku-meel-gaarka ah (12+)',
@@ -276,6 +282,19 @@ const Map<String, Map<String, String>> _doctorCopy = {
     'error': 'Hawsha lama dhammaystiri karin.',
     'signOut': 'Ka bax',
   },
+};
+
+const Map<String, String> _doctorSpecialtyLabels = {
+  'general_practitioner': 'General Practitioner',
+  'internal_medicine': 'Internal Medicine',
+  'pediatrics': 'Pediatrics',
+  'surgery': 'Surgery',
+  'ob_gyn': 'OB/GYN',
+  'emergency_medicine': 'Emergency Medicine',
+  'orthopedics': 'Orthopedics',
+  'ophthalmology': 'Ophthalmology',
+  'dermatology': 'Dermatology',
+  'dental': 'Dental',
 };
 
 String _doctorText(String languageCode, String key) =>
@@ -635,8 +654,7 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
   final _username = TextEditingController();
   final _displayName = TextEditingController();
   final _license = TextEditingController();
-  final Set<String> _selectedDepartments = {};
-  late Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _departments;
+  String _specialty = 'general_practitioner';
   List<Map<String, dynamic>> _doctors = [];
   bool _loading = false;
   bool _adminAuthorized = false;
@@ -649,10 +667,6 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
   @override
   void initState() {
     super.initState();
-    _departments = FirebaseFirestore.instance
-        .collection('departments')
-        .get()
-        .then((snapshot) => snapshot.docs);
     if (FirebaseAuth.instance.currentUser != null) {
       _loadDoctors();
     }
@@ -854,11 +868,6 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
 
   Future<void> _createDoctor() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedDepartments.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(_text('departmentsRequired'))));
-      return;
-    }
     final token = await _idToken();
     if (token == null) {
       setState(() => _error = _text('adminOnly'));
@@ -878,12 +887,12 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
         temporaryPassword: temporaryPassword,
         displayName: _displayName.text.trim(),
         licenseNumber: _license.text.trim(),
-        departmentIds: _selectedDepartments.toList(),
+        specialty: _specialty,
       );
       _username.clear();
       _displayName.clear();
       _license.clear();
-      _selectedDepartments.clear();
+      setState(() => _specialty = 'general_practitioner');
       await _loadDoctors();
       if (mounted) {
         setState(() {
@@ -990,13 +999,6 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  String _departmentName(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data();
-    final localized = data['name_${widget.languageCode}'];
-    return (localized ?? data['name_en'] ?? data['name_am'] ?? doc.id)
-        .toString();
   }
 
   @override
@@ -1214,56 +1216,24 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      Text(
-                        _text('departments'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      FutureBuilder<
-                        List<QueryDocumentSnapshot<Map<String, dynamic>>>
-                      >(
-                        future: _departments,
-                        builder: (context, snapshot) {
-                          if (snapshot.hasError) {
-                            return Text(_text('error'));
-                          }
-                          if (!snapshot.hasData) {
-                            return const LinearProgressIndicator();
-                          }
-                          final departments = snapshot.data!
-                              .where(
-                                (department) =>
-                                    department.data()['active'] != false,
-                              )
-                              .toList();
-                          if (departments.isEmpty) {
-                            return Text(_text('noDepartments'));
-                          }
-                          return Column(
-                            children: [
-                              for (final department in departments)
-                                CheckboxListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  value: _selectedDepartments.contains(
-                                    department.id,
-                                  ),
-                                  title: Text(_departmentName(department)),
-                                  onChanged: _loading
-                                      ? null
-                                      : (selected) => setState(() {
-                                          if (selected == true) {
-                                            _selectedDepartments.add(
-                                              department.id,
-                                            );
-                                          } else {
-                                            _selectedDepartments.remove(
-                                              department.id,
-                                            );
-                                          }
-                                        }),
-                                ),
-                            ],
-                          );
-                        },
+                      DropdownButtonFormField<String>(
+                        initialValue: _specialty,
+                        decoration: InputDecoration(
+                          labelText: _text('specialty'),
+                        ),
+                        items: [
+                          for (final entry in _doctorSpecialtyLabels.entries)
+                            DropdownMenuItem(
+                              value: entry.key,
+                              child: Text(entry.value),
+                            ),
+                        ],
+                        onChanged: _loading
+                            ? null
+                            : (value) => setState(
+                                () => _specialty =
+                                    value ?? 'general_practitioner',
+                              ),
                       ),
                       const SizedBox(height: 12),
                       FilledButton(
@@ -1288,9 +1258,8 @@ class _IctDoctorAdminScreenState extends State<IctDoctorAdminScreen> {
                         '${doctor['displayName'] ?? ''} (${doctor['username'] ?? ''})',
                       ),
                       subtitle: Text(
-                        (doctor['departmentIds'] as List? ?? const []).join(
-                          ', ',
-                        ),
+                        _doctorSpecialtyLabels[doctor['specialty']] ??
+                            'Specialty not set',
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
