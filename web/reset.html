@@ -10,6 +10,17 @@
     <script>
       (async () => {
         try {
+          const cleaned = sessionStorage.getItem('misrak-reset-phase') === 'done';
+          if (cleaned) {
+            sessionStorage.removeItem('misrak-reset-phase');
+            document.getElementById('message').textContent =
+              'Reset complete. Opening the latest app...';
+            window.location.replace(
+              `/?cache-reset=1&v=${Date.now()}`
+            );
+            return;
+          }
+
           if ('serviceWorker' in navigator) {
             const registrations =
               await navigator.serviceWorker.getRegistrations();
@@ -43,10 +54,11 @@
           }
           sessionStorage.clear();
           localStorage.clear();
+          sessionStorage.setItem('misrak-reset-phase', 'done');
           document.getElementById('message').textContent =
-            'Reset complete. Opening the latest app...';
+            'Cache cleared. Reloading once to remove the old worker...';
           window.location.replace(
-            `/?cache-reset=1&v=${Date.now()}`
+            `/reset.html?phase=cleaned&v=${Date.now()}`
           );
         } catch (error) {
           document.getElementById('message').textContent =
