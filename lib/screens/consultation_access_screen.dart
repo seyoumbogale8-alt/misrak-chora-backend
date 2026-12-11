@@ -40,7 +40,6 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'callUnavailable': 'ስልክ መተግበሪያው አልተከፈተም። እባክዎ 0252115095 ላይ ይደውሉ።',
       'consent': 'ያስገባሁት መረጃ ለሆስፒታሉ ሰራተኞች እንዲታይ እስማማለሁ።',
       'submit': 'ለማረጋገጥ ላክ',
-      'pending': 'ጥያቄዎ ተልኳል፤ ሰራተኛ እስኪያረጋግጥ ይጠብቁ። ገና የምክክር መዳረሻ አልተከፈተም።',
       'approved': 'መረጃዎ ተረጋግጧል። ከታች የሕክምና ክፍልን ይምረጡ።',
       'rejected': 'ጥያቄዎ አልተፈቀደም። እባክዎ ሆስፒታሉን ያነጋግሩ።',
       'signOut': 'ውጣ',
@@ -79,7 +78,6 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
           'Could not open the phone app. Please call 0252115095.',
       'consent': 'I agree to share this contact and verification information with authorized hospital staff.',
       'submit': 'Submit for verification',
-      'pending': 'Request submitted. Wait for staff verification; consultation access is not enabled yet.',
       'approved': 'Your eligibility is verified. Choose a department below.',
       'rejected': 'Your request was not approved. Please contact the hospital.',
       'signOut': 'Sign out',
@@ -693,30 +691,6 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
                 (request) => request.data()['status'] == 'approved',
               );
               if (approved) return _buildConsultationComposer(user);
-
-              final pending = requests.any(
-                (request) => request.data()['status'] == 'pending',
-              );
-              if (pending) {
-                return Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.hourglass_top, size: 52),
-                          const SizedBox(height: 16),
-                          Text(_text('pending'), textAlign: TextAlign.center),
-                          const SizedBox(height: 12),
-                          _callHospitalButton(),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }
 
               final rejected = requests.any(
                 (request) => request.data()['status'] == 'rejected',
