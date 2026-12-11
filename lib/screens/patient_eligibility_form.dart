@@ -126,7 +126,9 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     try {
       await action();
     } on ConsultationApiException catch (error) {
-      if (mounted) setState(() => _error = _apiError(error.code));
+      if (mounted) {
+        setState(() => _error = _apiError(error.code, error.statusCode));
+      }
     } on Exception {
       if (mounted) setState(() => _error = _text('error'));
     } finally {
@@ -134,12 +136,17 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     }
   }
 
-  String _apiError(String code) => switch (code) {
+  String _apiError(String code, int? statusCode) => switch (code) {
     'patient_card_not_found' => _text('cardNotFound'),
     'patient_card_category_mismatch' => _text('cardCategoryMismatch'),
     'invalid_patient_details' => _text('invalidDetails'),
-    'specialty_department_unavailable' => _text('error'),
-    _ => _text('error'),
+    'identity_service_unavailable' => _text('identityUnavailable'),
+    'patient_registration_failed' => _text('registrationFailed'),
+    'patient_card_lookup_failed' => _text('lookupFailed'),
+    'invalid_api_response' =>
+      '${_text('serverResponseError')} (HTTP $statusCode)',
+    _ =>
+      '${_text('error')} ($code${statusCode == null ? '' : ', HTTP $statusCode'})',
   };
 
   void _showCardMessage(Object? cardNumber) {
@@ -475,6 +482,13 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
         'This card number does not belong to the selected category.',
     'invalidDetails':
         'Complete the form in one language or both languages; do not mix them.',
+    'identityUnavailable':
+        'Firebase authentication service is unavailable. Please try again.',
+    'registrationFailed':
+        'The patient registration could not be saved. Please try again.',
+    'lookupFailed': 'The card lookup service is unavailable. Please try again.',
+    'serverResponseError':
+        'The server returned an invalid response. Please try again.',
     'error': 'Could not complete the request. Please try again.',
   };
 
@@ -526,6 +540,10 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'cardNotFound': 'ለዚህ ካርድ ቁጥር የታካሚ መረጃ አልተገኘም።',
     'cardCategoryMismatch': 'ይህ ካርድ ከተመረጠው ምድብ ጋር አይዛመድም።',
     'invalidDetails': 'ፎርሙን በአንድ ቋንቋ ሙሉ ያሙሉ፣ ወይም በሁለቱም ቋንቋዎች ሙሉ ያሙሉ፤ አያዋህዱ።',
+    'identityUnavailable': 'የFirebase ማረጋገጫ አገልግሎት አይገኝም። እባክዎ ይሞክሩ።',
+    'registrationFailed': 'የታካሚ ምዝገባ አልተቀመጠም። እባክዎ ይሞክሩ።',
+    'lookupFailed': 'የካርድ ማውጫ አገልግሎት አይገኝም። እባክዎ ይሞክሩ።',
+    'serverResponseError': 'server ትክክለኛ ምላሽ አልሰጠም። እባክዎ ይሞክሩ።',
     'error': 'ጥያቄውን ማስገባት አልተቻለም። እባክዎ ይሞክሩ።',
   };
 }

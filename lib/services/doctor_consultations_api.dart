@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ConsultationApiException implements Exception {
-  const ConsultationApiException(this.code);
+  const ConsultationApiException(this.code, [this.statusCode]);
 
   final String code;
+  final int? statusCode;
 
   @override
-  String toString() => 'ConsultationApiException($code)';
+  String toString() =>
+      'ConsultationApiException($code${statusCode == null ? '' : ', HTTP $statusCode'})';
 }
 
 class DoctorConsultationsApi {
@@ -427,14 +429,24 @@ class DoctorConsultationsApi {
       _ => throw ArgumentError.value(method, 'method'),
     };
 
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('Invalid consultation API response');
+    Map<String, dynamic> decoded;
+    try {
+      final json = jsonDecode(response.body);
+      if (json is! Map<String, dynamic>) {
+        throw const FormatException('Invalid consultation API response');
+      }
+      decoded = json;
+    } on FormatException {
+      throw ConsultationApiException(
+        'invalid_api_response',
+        response.statusCode,
+      );
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final code = decoded['error'];
       throw ConsultationApiException(
         code is String ? code : 'consultation_api_error',
+        response.statusCode,
       );
     }
     return decoded;
