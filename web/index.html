@@ -14,6 +14,25 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <script>
+    (async () => {
+      if (
+        'serviceWorker' in navigator &&
+        sessionStorage.getItem('misrak-chora-sw-reset') !== 'done'
+      ) {
+        sessionStorage.setItem('misrak-chora-sw-reset', 'done');
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          registrations.map((registration) => registration.unregister())
+        );
+        if ('caches' in window) {
+          const cacheNames = await caches.keys();
+          await Promise.all(cacheNames.map((name) => caches.delete(name)));
+        }
+        window.location.reload();
+      }
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
