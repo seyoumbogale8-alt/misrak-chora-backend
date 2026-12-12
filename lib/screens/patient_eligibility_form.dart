@@ -130,7 +130,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
         setState(() => _error = _apiError(error.code, error.statusCode));
       }
     } on Exception {
-      if (mounted) setState(() => _error = _text('error'));
+      if (mounted) setState(() => _error = _text('networkError'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -146,7 +146,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'invalid_api_response' =>
       '${_text('serverResponseError')} (HTTP $statusCode)',
     _ =>
-      '${_text('error')} ($code${statusCode == null ? '' : ', HTTP $statusCode'})',
+      '${_text('serverError')} ($code${statusCode == null ? '' : ', HTTP $statusCode'})',
   };
 
   void _showSubmissionResult(Map<String, dynamic> result) {
@@ -500,6 +500,9 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'lookupFailed': 'The card lookup service is unavailable. Please try again.',
     'serverResponseError':
         'The server returned an invalid response. Please try again.',
+    'serverError': 'Server error',
+    'networkError':
+        'Could not reach the server. Check your connection and try again.',
     'error': 'Could not complete the request. Please try again.',
   };
 
@@ -557,6 +560,8 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'registrationFailed': 'የታካሚ ምዝገባ አልተቀመጠም። እባክዎ ይሞክሩ።',
     'lookupFailed': 'የካርድ ማውጫ አገልግሎት አይገኝም። እባክዎ ይሞክሩ።',
     'serverResponseError': 'server ትክክለኛ ምላሽ አልሰጠም። እባክዎ ይሞክሩ።',
+    'serverError': 'የserver ስህተት',
+    'networkError': 'server አልተገኘም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና ይሞክሩ።',
     'error': 'ጥያቄውን ማስገባት አልተቻለም። እባክዎ ይሞክሩ።',
   };
 }
