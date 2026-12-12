@@ -467,6 +467,31 @@ class DoctorConsultationRouteTests(unittest.TestCase):
         self.assertEqual(request["status"], "approved")
         self.assertEqual(request["eligibilityCard"], "12345678")
 
+    def test_patient_eligibility_status_uses_backend_admin_read(self):
+        database = _FakeAdminDatabase()
+        database.collection("consultation_requests").document("request-1").create(
+            {
+                "uid": "patient-1",
+                "status": "pending",
+                "category": "private_patient",
+                "paymentStatus": "pending",
+                "patientCardNumber": "12345678",
+            }
+        )
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("patient-1"), database),
+        ):
+            response = self.client.get(
+                "/api/patient/eligibility/status",
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"], "pending")
+        self.assertEqual(response.get_json()["cardNumber"], "12345678")
+
     def test_patient_opd_options_only_include_active_doctor_departments(self):
         database = _FakeAdminDatabase()
         database.collection("consultation_requests").document("r1").create(

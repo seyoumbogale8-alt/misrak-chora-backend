@@ -73,6 +73,10 @@ class DoctorConsultationsApi {
     body: {'category': category, 'cardNumber': cardNumber},
   );
 
+  Future<Map<String, dynamic>> getPatientEligibilityStatus({
+    required String idToken,
+  }) => _send('GET', '/api/patient/eligibility/status', idToken: idToken);
+
   Future<List<Map<String, dynamic>>> getOpdOptions({
     required String idToken,
   }) async {

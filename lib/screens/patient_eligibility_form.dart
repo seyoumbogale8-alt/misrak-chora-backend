@@ -10,10 +10,12 @@ class PatientEligibilityForm extends StatefulWidget {
     super.key,
     required this.user,
     required this.languageCode,
+    required this.onSubmitted,
   });
 
   final User user;
   final String languageCode;
+  final VoidCallback onSubmitted;
 
   @override
   State<PatientEligibilityForm> createState() => _PatientEligibilityFormState();
@@ -54,6 +56,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
         cardNumber: _controller('cardNumber').text.trim(),
       );
       _showSubmissionResult(result);
+      widget.onSubmitted();
     });
   }
 
@@ -73,6 +76,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
             : null,
       );
       _showSubmissionResult(result);
+      widget.onSubmitted();
     });
   }
 

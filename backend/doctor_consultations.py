@@ -916,6 +916,46 @@ def lookup_patient_card():
     )
 
 
+@doctor_consultations.route("/api/patient/eligibility/status", methods=["GET"])
+def get_patient_eligibility_status():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _is_patient_account(claims):
+        return jsonify({"error": "patient_account_required"}), 403
+
+    try:
+        latest = None
+        for document in (
+            db.collection("consultation_requests")
+            .where("uid", "==", claims["uid"])
+            .stream()
+        ):
+            data = document.to_dict()
+            if latest is None or (
+                data.get("createdAt") is not None
+                and (
+                    latest.get("createdAt") is None
+                    or data.get("createdAt") > latest.get("createdAt")
+                )
+            ):
+                latest = data
+        if latest is None:
+            return jsonify({"status": "none"})
+        return jsonify(
+            {
+                "status": latest.get("status", "pending"),
+                "category": latest.get("category"),
+                "cardNumber": latest.get("patientCardNumber"),
+                "paymentStatus": latest.get("paymentStatus"),
+            }
+        )
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not read patient eligibility status")
+        return jsonify({"error": "patient_status_unavailable"}), 503
+
+
 @doctor_consultations.route("/api/ict/departments", methods=["GET", "POST"])
 def manage_departments():
     identity, claims, error = _request_identity()

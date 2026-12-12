@@ -265,6 +265,8 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
   String _consultationType = 'text_chat';
   bool _signingIn = false;
   bool _submitting = false;
+  Future<Map<String, dynamic>>? _eligibilityStatusFuture;
+  String? _eligibilityStatusUid;
   Future<List<Map<String, dynamic>>>? _opdOptionsFuture;
   String? _opdOptionsUid;
 
@@ -411,8 +413,34 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     return _api.getOpdOptions(idToken: token);
   }
 
-  Widget _buildEligibilityForm(User user) =>
-      PatientEligibilityForm(user: user, languageCode: widget.languageCode);
+  Widget _buildEligibilityForm(User user) => PatientEligibilityForm(
+    user: user,
+    languageCode: widget.languageCode,
+    onSubmitted: _refreshEligibilityStatus,
+  );
+
+  void _refreshEligibilityStatus() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() {
+      _eligibilityStatusUid = null;
+      _eligibilityStatusFuture = null;
+    });
+  }
+
+  Future<Map<String, dynamic>> _eligibilityStatus(User user) {
+    if (_eligibilityStatusUid != user.uid || _eligibilityStatusFuture == null) {
+      _eligibilityStatusUid = user.uid;
+      _eligibilityStatusFuture = _loadEligibilityStatus(user);
+    }
+    return _eligibilityStatusFuture!;
+  }
+
+  Future<Map<String, dynamic>> _loadEligibilityStatus(User user) async {
+    final token = await user.getIdToken();
+    if (token == null) throw StateError('Missing Firebase ID token');
+    return _api.getPatientEligibilityStatus(idToken: token);
+  }
 
   Widget _buildConsultationComposer(User user) {
     return FutureBuilder<List<Map<String, dynamic>>>(
@@ -675,30 +703,22 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
             );
           }
 
-          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance
-                .collection('consultation_requests')
-                .where('uid', isEqualTo: user.uid)
-                .snapshots(),
-            builder: (context, requestsSnapshot) {
-              if (requestsSnapshot.hasError) {
+          return FutureBuilder<Map<String, dynamic>>(
+            future: _eligibilityStatus(user),
+            builder: (context, statusSnapshot) {
+              if (statusSnapshot.hasError) {
                 return Center(child: Text(_text('error')));
               }
-              if (!requestsSnapshot.hasData) {
+              if (!statusSnapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
-              final requests = requestsSnapshot.data!.docs;
-              final approved = requests.any(
-                (request) => request.data()['status'] == 'approved',
-              );
-              if (approved) return _buildConsultationComposer(user);
-
-              final rejected = requests.any(
-                (request) => request.data()['status'] == 'rejected',
-              );
+              final status = statusSnapshot.data!['status'];
+              if (status == 'approved') {
+                return _buildConsultationComposer(user);
+              }
               return Column(
                 children: [
-                  if (rejected)
+                  if (status == 'rejected')
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
                       child: Text(
