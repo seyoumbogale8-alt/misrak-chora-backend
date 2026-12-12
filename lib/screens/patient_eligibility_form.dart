@@ -37,6 +37,12 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
       _controllers.putIfAbsent(key, TextEditingController.new);
 
   @override
+  void initState() {
+    super.initState();
+    _formLanguage = widget.languageCode == 'en' ? 'en' : 'am';
+  }
+
+  @override
   void dispose() {
     _api.close();
     for (final controller in _controllers.values) {

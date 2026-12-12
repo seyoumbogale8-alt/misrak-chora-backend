@@ -26,6 +26,20 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'title': 'ከሐኪም ጋር ምክክር',
       'intro': 'በGoogle ይግቡ፤ ማንነትና ክፍያ እስኪረጋገጥ ድረስ ጥያቄዎ በግምገማ ላይ ይቆያል።',
       'google': 'በGoogle ግባ',
+      'email': 'ኢሜይል',
+      'password': 'የይለፍ ቃል',
+      'emailSignIn': 'በኢሜይል ግባ',
+      'createEmailAccount': 'አዲስ የሙከራ ኢሜይል መለያ ፍጠር',
+      'createAccount': 'መለያ ፍጠር',
+      'or': 'ወይም',
+      'invalidEmail': 'ትክክለኛ email አስገባ።',
+      'passwordShort': 'Password ቢያንስ 6 ቁምፊ መሆን አለበት።',
+      'emailInUse': 'ይህ email መለያ አስቀድሞ አለው።',
+      'wrongCredentials': 'Email ወይም password ትክክል አይደለም።',
+      'emailAuthDisabled': 'Email/Password sign-in በFirebase አልተነቃም።',
+      'tooManyAttempts': 'በጣም ብዙ ሙከራዎች። ትንሽ ቆይተው ይሞክሩ።',
+      'authFailed': 'Sign-in አልተሳካም። ይሞክሩ።',
+      'networkError': 'server አልተገኘም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና ይሞክሩ።',
       'category': 'የተጠቃሚ ምድብ',
       'private': 'የግል ታካሚ (በክፍያ)',
       'military': 'ወታደር',
@@ -63,6 +77,21 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'title': 'Consult a clinician',
       'intro': 'Sign in with Google. Your request stays pending until staff verifies your eligibility or payment.',
       'google': 'Continue with Google',
+      'email': 'Email',
+      'password': 'Password',
+      'emailSignIn': 'Sign in with email',
+      'createEmailAccount': 'Create a new demo/test email account',
+      'createAccount': 'Create account',
+      'or': 'or',
+      'invalidEmail': 'Enter a valid email address.',
+      'passwordShort': 'Password must be at least 6 characters.',
+      'emailInUse': 'This email already has an account.',
+      'wrongCredentials': 'Email or password is incorrect.',
+      'emailAuthDisabled': 'Email/Password sign-in is not enabled in Firebase.',
+      'tooManyAttempts': 'Too many attempts. Please try again later.',
+      'authFailed': 'Sign-in failed. Please try again.',
+      'networkError':
+          'Could not reach the server. Check your connection and try again.',
       'category': 'Patient category',
       'private': 'Private patient (paid)',
       'military': 'Military member',
@@ -260,10 +289,13 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
 
   final _messageController = TextEditingController();
   final _preferredTimeController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _api = DoctorConsultationsApi();
   String? _departmentId;
   String _consultationType = 'text_chat';
   bool _signingIn = false;
+  bool _createEmailAccount = false;
   bool _submitting = false;
   Future<Map<String, dynamic>>? _eligibilityStatusFuture;
   String? _eligibilityStatusUid;
@@ -271,12 +303,16 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
   String? _opdOptionsUid;
 
   String _text(String key) =>
-      (_copy[widget.languageCode] ?? _copy['en']!)[key] ?? key;
+      (_copy[widget.languageCode] ?? _copy['en']!)[key] ??
+      _copy['en']![key] ??
+      key;
 
   @override
   void dispose() {
     _messageController.dispose();
     _preferredTimeController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
     _api.close();
     super.dispose();
   }
@@ -303,6 +339,58 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
     } finally {
       if (mounted) setState(() => _signingIn = false);
     }
+  }
+
+  Future<void> _signInWithEmail() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      _showEmailAuthError('invalid-email');
+      return;
+    }
+    if (password.length < 6) {
+      _showEmailAuthError('weak-password');
+      return;
+    }
+
+    setState(() => _signingIn = true);
+    try {
+      if (_createEmailAccount) {
+        await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      } else {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      }
+    } on FirebaseAuthException catch (error) {
+      _showEmailAuthError(error.code);
+    } on Exception {
+      _showError();
+    } finally {
+      if (mounted) setState(() => _signingIn = false);
+    }
+  }
+
+  void _showEmailAuthError(String code) {
+    if (!mounted) return;
+    final message = switch (code) {
+      'invalid-email' => _text('invalidEmail'),
+      'weak-password' => _text('passwordShort'),
+      'email-already-in-use' => _text('emailInUse'),
+      'wrong-password' ||
+      'user-not-found' ||
+      'invalid-credential' => _text('wrongCredentials'),
+      'operation-not-allowed' => _text('emailAuthDisabled'),
+      'too-many-requests' => _text('tooManyAttempts'),
+      'network-request-failed' => _text('networkError'),
+      _ => _text('authFailed'),
+    };
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _callHospital() async {
@@ -667,6 +755,50 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
                               ),
                             ),
                             const SizedBox(height: 24),
+                            TextField(
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              decoration: InputDecoration(
+                                labelText: _text('email'),
+                              ),
+                              autofillHints: const [AutofillHints.email],
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _passwordController,
+                              obscureText: true,
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: (_) => _signInWithEmail(),
+                              decoration: InputDecoration(
+                                labelText: _text('password'),
+                              ),
+                              autofillHints: const [AutofillHints.password],
+                            ),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              value: _createEmailAccount,
+                              onChanged: _signingIn
+                                  ? null
+                                  : (value) => setState(
+                                      () => _createEmailAccount = value,
+                                    ),
+                              title: Text(_text('createEmailAccount')),
+                            ),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                onPressed: _signingIn ? null : _signInWithEmail,
+                                child: Text(
+                                  _createEmailAccount
+                                      ? _text('createAccount')
+                                      : _text('emailSignIn'),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(_text('or'), textAlign: TextAlign.center),
+                            const SizedBox(height: 12),
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
