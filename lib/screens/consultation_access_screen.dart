@@ -82,7 +82,8 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'rejected': 'Your request was not approved. Please contact the hospital.',
       'signOut': 'Sign out',
       'required': 'This field is required.',
-      'error': 'Could not submit the request. Please try again later.',
+      'error':
+          'Could not reach the server. Check your connection and try again.',
       'department': 'Medical department',
       'selectDepartment': 'Select a department',
       'type': 'Consultation type',
