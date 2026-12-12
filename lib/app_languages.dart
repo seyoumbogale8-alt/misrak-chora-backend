@@ -34,6 +34,16 @@ class AppLanguages {
       'no_answer': 'መልስ አልተገኘም።',
       'connection_error': 'ከሰርቨር ጋር መገናኘት አልተቻለም። እባክዎ የኦፍላይን መመሪያውን ይጠቀሙ።',
       'translation_unavailable': 'ይህ ይዘት ወደ ተመረጠው ቋንቋ አልተተረጎመም።',
+      'quick_prompt_1_label': 'ትኩሳት እና ራስ ምታት',
+      'quick_prompt_1_prompt':
+          'ትኩሳት እና ራስ ምታት ሲኖር ምን ሊሆን ይችላል እና ምን ማድረግ አለብኝ?',
+      'quick_prompt_2_label': 'ሳል እና የመተንፈስ ችግር',
+      'quick_prompt_2_prompt': 'ሳል እና የመተንፈስ ችግር ምልክቶች ምን ያመለክታሉ?',
+      'quick_prompt_3_label': 'የሆድ ህመም / ተቅማጥ',
+      'quick_prompt_3_prompt': 'የሆድ ህመም ወይም ተቅማጥ ሲከሰት የመጀመሪያ ጥንቃቄ ምንድን ነው?',
+      'quick_prompt_4_label': 'የደረት ህመም / ድንገተኛ',
+      'quick_prompt_4_prompt': 'የደረት ህመም እና የመተንፈስ እጥረት ተሰምቶኛል — ምን ማድረግ አለብኝ?',
+      'disclaimer': 'ማሳሰቢያ፡ ይህ ስርዓት የጤና መረጃ እና የመጀመሪያ ደረጃ ድጋፍ ይሰጣል፤ የሐኪም ምርመራን አይተካም። ከባድ ወይም የድንገተኛ ምልክቶች ካሉ ወዲያውኑ ወደ ሆስፒታል ይሂዱ።',
     },
     'en': {
       'new_chat': 'New chat',
@@ -53,6 +63,19 @@ class AppLanguages {
           'Could not reach the server. Please use the offline guide.',
       'translation_unavailable':
           'This content is not available in the selected language.',
+      'quick_prompt_1_label': 'Fever and headache',
+      'quick_prompt_1_prompt':
+          'What could fever and headache mean, and what should I do?',
+      'quick_prompt_2_label': 'Cough and breathing difficulty',
+      'quick_prompt_2_prompt':
+          'What might cough and breathing difficulty indicate?',
+      'quick_prompt_3_label': 'Stomach pain / diarrhea',
+      'quick_prompt_3_prompt':
+          'What first precautions should I take for stomach pain or diarrhea?',
+      'quick_prompt_4_label': 'Chest pain / emergency',
+      'quick_prompt_4_prompt':
+          'I have chest pain and shortness of breath — what should I do?',
+      'disclaimer': 'Notice: This system provides health information and initial guidance; it does not replace a clinician. For severe or emergency symptoms, go to a hospital immediately.',
     },
     'ti': {
       'new_chat': 'ሓድሽ ዝርርብ',
@@ -70,6 +93,16 @@ class AppLanguages {
       'no_answer': 'መልሲ ኣይተረኽበን።',
       'connection_error': 'ናብ ሰርቨር ምትእስሳር ኣይተኻእለን። Offline መምርሒ ተጠቀም።',
       'translation_unavailable': 'እዚ ትሕዝቶ ብቋንቋ ዝተመርጸ ኣይተተርጎመን።',
+      'quick_prompt_1_label': 'ሓሙምን ርእሲ ምታትን',
+      'quick_prompt_1_prompt':
+          'ሓሙምን ርእሲ ምታትን ክኸውን ዝኽእል እንታይ እዩ ከምኡውን እንታይ ክገብር?',
+      'quick_prompt_2_label': 'ሰዓልን ምትንፋስ ጸገምን',
+      'quick_prompt_2_prompt': 'ሰዓልን ምትንፋስ ጸገምን እንታይ ይምልክቱ?',
+      'quick_prompt_3_label': 'ሕማም ከረጺት / ተቅማጥ',
+      'quick_prompt_3_prompt': 'ሕማም ከረጺት ወይ ተቅማጥ ኣሎ እንታይ መጀመርታ ጥንቃቐ ክገብር?',
+      'quick_prompt_4_label': 'ሕማም ደረት / ህጹጽ',
+      'quick_prompt_4_prompt': 'ሕማም ደረትን ምትንፋስ ጸገምን ኣለኒ — እንታይ ክገብር?',
+      'disclaimer': 'መጠንቀቕታ፡ እዚ ስርዓት ሓበሬታ ጥዕናን መጀመርታ መምርሒን ይህብ ጥራይ እዩ፤ ምርመራ ሓኪም ኣይተካእልን። ብዙሕ ወይ ህጹጽ ምልክታት ኣለካ ብቕጽታ ናብ ሆስፒታል ኪድ።',
     },
     'om': {
       'new_chat': 'Haasawa haaraa',
@@ -88,6 +121,17 @@ class AppLanguages {
       'connection_error':
           'Serverii bira ga’uun hin danda’amne. Qajeelfama offline fayyadami.',
       'translation_unavailable': 'Qabiyyeen kun afaan filatameen hin hiikamne.',
+      'quick_prompt_1_label': 'Ho’aa qaamaa fi dhukkuba mataa',
+      'quick_prompt_1_prompt': 'Ho’aa qaamaa fi dhukkuba mataa maaltu ta’aachuu danda’a? Maal gochuun qaba?',
+      'quick_prompt_2_label': 'Qufaa fi rakkina hargansuu',
+      'quick_prompt_2_prompt':
+          'Mallattoon qufaa fi rakkina hargansuu maal agarsiisa?',
+      'quick_prompt_3_label': 'Dhukkuba garaa / garaa kaasaa',
+      'quick_prompt_3_prompt': 'Dhukkuba garaa ykn garaa kaasaa yoo qabame eegaltee maal eeguu qaba?',
+      'quick_prompt_4_label': 'Dhukkuba qoma / hatattamaa',
+      'quick_prompt_4_prompt':
+          'Dhukkuba qoma fi rakkina hargansuu qaba — maal gochuun qaba?',
+      'disclaimer': 'Hubachiisa: Sirni kun odeeffannoo fayyaa fi qajeelfama jalqabaa kenna; yaala ogeessaa hin bakka bu’u. Mallattooleen cimdanii ykn hatattamaa yoo jiraatan dafii hospitaala deemi.',
     },
     'aa': {
       'new_chat': 'Kassa cusub',
@@ -105,6 +149,17 @@ class AppLanguages {
       'no_answer': 'Tamaat hinnay.',
       'connection_error': 'Server fanah gex ma dandeen. Offline qafar gex.',
       'translation_unavailable': 'Taqab kee fanah tarjuma ma geytimta.',
+      'quick_prompt_1_label': 'Qad / rasu rahma',
+      'quick_prompt_1_prompt': 'Qad kee rasu rahma kee yemeetelem, maal gibta?',
+      'quick_prompt_2_label': 'Hinka / naba baxsa',
+      'quick_prompt_2_prompt': 'Hinka kee naba baxsa mal taqabba?',
+      'quick_prompt_3_label': 'Gara rahma / dibi',
+      'quick_prompt_3_prompt':
+          'Gara rahma hinnay dibi yemeetelem, maal gexak geytimta?',
+      'quick_prompt_4_label': 'Gara qolo / emergency',
+      'quick_prompt_4_prompt':
+          'Gara qolo kee naba baxsa — maal gexak geytimta?',
+      'disclaimer': 'Xayyow: Taqab kee taamoomi gexak daktarih qokol ma. Cimi hinnay emergency taqab yemeetelem, dakka hospital fanah gex.',
     },
     'so': {
       'new_chat': 'Sheeko cusub',
@@ -124,6 +179,18 @@ class AppLanguages {
           'Lama xiriiri karo server-ka. Isticmaal hagaha offline-ka ah.',
       'translation_unavailable':
           'Qoraalkan weli looma turjumin luqadda la doortay.',
+      'quick_prompt_1_label': 'Qandho iyo madax-xanuun',
+      'quick_prompt_1_prompt':
+          'Qandho iyo madax-xanuun muxuu noqon karaa, maxaan qabtaa?',
+      'quick_prompt_2_label': 'Habeen iyo neefsasho adag',
+      'quick_prompt_2_prompt':
+          'Habeen iyo neefsasho adag muxuu tilmaami karaa?',
+      'quick_prompt_3_label': 'Calool-xanuun / shuban',
+      'quick_prompt_3_prompt': 'Calool-xanuun ama shuban haddii ay dhacaan, tallaabooyinka hore waa maxay?',
+      'quick_prompt_4_label': 'Laab-xanuun / degdeg',
+      'quick_prompt_4_prompt':
+          'Laab-xanuun iyo neefsasho adag — maxaan qabtaa?',
+      'disclaimer': 'Digniin: Nidaamkan wuxuu bixiyaa macluumaad caafimaad iyo hagitaan bilow ah; dhaqtarka ma beddelayo. Calaamado daran ama degdeg ah haddii ay jiraan, isla markiiba isbitaal tag.',
     },
   };
 

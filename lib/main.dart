@@ -1401,25 +1401,6 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
   static const Color _textDark = Color(0xFF1E293B);
   static const Color _textMuted = Color(0xFF475569);
 
-  static const List _quickPrompts = [
-    {
-      "label": "ትኩሳት እና ራስ ምታት",
-      "prompt": "ትኩሳት እና ራስ ምታት ሲኖር ምን ሊሆን ይችላል እና ምን ማድረግ አለብኝ?",
-    },
-    {
-      "label": "ሳል እና የመተንፈስ ችግር",
-      "prompt": "ሳል እና የመተንፈስ ችግር ምልክቶች ምን ያመለክታሉ?",
-    },
-    {
-      "label": "የሆድ ህመም / ተቅማጥ",
-      "prompt": "የሆድ ህመም ወይም ተቅማጥ ሲከሰት የመጀመሪያ ጥንቃቄ ምንድን ነው?",
-    },
-    {
-      "label": "የደረት ህመም / ድንገተኛ",
-      "prompt": "የደረት ህመም እና የመተንፈስ እጥረት ተሰምቶኛል — ምን ማድረግ አለብኝ?",
-    },
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -3140,10 +3121,10 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
-                  children: _quickPrompts.map((item) {
-                    final mapItem = item as Map;
-                    final labelText = (mapItem["label"] ?? "").toString();
-                    final promptText = (mapItem["prompt"] ?? "").toString();
+                  children: List.generate(4, (index) {
+                    final number = index + 1;
+                    final labelText = _ui('quick_prompt_${number}_label');
+                    final promptText = _ui('quick_prompt_${number}_prompt');
                     return ActionChip(
                       backgroundColor: _bgCard,
                       side: const BorderSide(color: Color(0xFF93C5FD)),
@@ -3157,7 +3138,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                       ),
                       onPressed: () => _sendQuery(promptText),
                     );
-                  }).toList(),
+                  }),
                 ),
                 const SizedBox(height: 14),
                 Container(
@@ -3172,8 +3153,7 @@ class _ClinicalChatScreenState extends State<ClinicalChatScreen> {
                     border: Border.all(color: const Color(0xFFBFDBFE)),
                   ),
                   child: Text(
-                    'ማሳሰቢያ፡ ይህ ስርዓት የጤና መረጃ እና የመጀመሪያ ደረጃ ድጋፍ ይሰጣል፤ የሐኪም ምርመራን አይተካም። '
-                    'ከባድ ወይም የድንገተኛ ምልክቶች ካሉ ወዲያውኑ ወደ ሆስፒታል ይሂዱ።',
+                    _ui('disclaimer'),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: _textDark,
