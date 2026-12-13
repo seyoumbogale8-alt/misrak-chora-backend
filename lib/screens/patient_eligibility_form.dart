@@ -151,6 +151,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'patient_card_category_mismatch' => _text('cardCategoryMismatch'),
     'invalid_patient_details' => _text('invalidDetails'),
     'identity_service_unavailable' => _text('identityUnavailable'),
+    'payment_reference_already_used' => _text('paymentReferenceUsed'),
     'patient_registration_failed' => _text('registrationFailed'),
     'patient_card_lookup_failed' => _text('lookupFailed'),
     'invalid_api_response' =>
@@ -498,6 +499,7 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
         'Registration approved. The OPD selection will open now.',
     'paymentSentToFinance':
         'Payment reference sent to Finance for verification. Card number:',
+    'paymentReferenceUsed': 'This payment transaction reference has already been submitted and cannot be reused.',
     'cardNotFound': 'No patient profile was found for this card number.',
     'cardCategoryMismatch':
         'This card number does not belong to the selected category.',
@@ -563,6 +565,8 @@ class _PatientEligibilityFormState extends State<PatientEligibilityForm> {
     'cardCreated': 'የታካሚ ካርድ ቁጥር',
     'registrationApproved': 'ምዝገባው ተፈቅዷል። የOPD ምርጫ አሁን ይከፈታል።',
     'paymentSentToFinance': 'የክፍያ ትራንዛክሽን ለFinance ማረጋገጫ ተልኳል። የካርድ ቁጥር:',
+    'paymentReferenceUsed':
+        'ይህ የክፍያ ትራንዛክሽን ቁጥር ከዚህ በፊት ገብቷል፤ እንደገና መጠቀም አይቻልም።',
     'cardNotFound': 'ለዚህ ካርድ ቁጥር የታካሚ መረጃ አልተገኘም።',
     'cardCategoryMismatch': 'ይህ ካርድ ከተመረጠው ምድብ ጋር አይዛመድም።',
     'invalidDetails': 'ፎርሙን በአንድ ቋንቋ ሙሉ ያሙሉ፣ ወይም በሁለቱም ቋንቋዎች ሙሉ ያሙሉ፤ አያዋህዱ።',

@@ -135,6 +135,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /payment_reference_claims/{claimId} {
+      allow read, write: if false;
+    }
+
+    match /finance_push_installations/{installationId} {
+      allow read, write: if false;
+    }
+
     match /doctor_unit_orders/{orderId} {
       allow get, list: if activeDoctor()
         && resource.data.doctorUid == request.auth.uid;

@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/doctor_consultations_api.dart';
@@ -326,30 +330,208 @@ class _FinanceVerificationView extends StatefulWidget {
 }
 
 class _FinanceVerificationViewState extends State<_FinanceVerificationView> {
+  static const _webVapidKey =
+      'BE80AMEZMW-esYPrVlTQKKjpc4mP0fe0y90FBvSE904ZK2XRFDN6MOqRIPZUknT5o4Qsd0e20KMHcBlMl70ivvc';
+
   final _api = DoctorConsultationsApi();
+  final _knownPendingRequestIds = <String>{};
   late Future<List<Map<String, dynamic>>> _verifications;
+  late final Timer _pollTimer;
+  StreamSubscription<RemoteMessage>? _messageSubscription;
+  StreamSubscription<RemoteMessage>? _openedMessageSubscription;
+  StreamSubscription<String>? _registeredSubscription;
+  Completer<String>? _registrationCompleter;
+  String? _pushFid;
+  String? _pushIdToken;
+  bool _pushEnabled = false;
+  bool _pushBusy = false;
 
   @override
   void initState() {
     super.initState();
     _verifications = _load();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => unawaited(_poll()),
+    );
+    _messageSubscription = FirebaseMessaging.onMessage.listen(
+      _handlePushMessage,
+    );
+    _openedMessageSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
+      _handlePushMessage,
+    );
+    _registeredSubscription = FirebaseMessaging.instance.onRegistered.listen(
+      _handleRegisteredInstallation,
+      onError: _showPushError,
+    );
+    unawaited(_restorePushRegistration());
   }
 
   @override
   void dispose() {
+    _pollTimer.cancel();
+    _messageSubscription?.cancel();
+    _openedMessageSubscription?.cancel();
+    _registeredSubscription?.cancel();
+    final pushFid = _pushFid;
+    final idToken = _pushIdToken;
+    if (pushFid != null && idToken != null) {
+      final cleanupApi = DoctorConsultationsApi();
+      unawaited(
+        cleanupApi
+            .unregisterFinanceInstallation(idToken: idToken, fid: pushFid)
+            .catchError((Object error) {
+              debugPrint('Could not unregister Finance push token: $error');
+            })
+            .whenComplete(cleanupApi.close),
+      );
+    }
     _api.close();
     super.dispose();
   }
 
-  Future<List<Map<String, dynamic>>> _load() async {
+  Future<List<Map<String, dynamic>>> _load({
+    bool announceNewPayments = false,
+  }) async {
     final token = await FirebaseAuth.instance.currentUser?.getIdToken();
     if (token == null) throw StateError('Sign in to continue.');
-    return _api.getPaymentVerifications(idToken: token);
+    final items = await _api.getPaymentVerifications(idToken: token);
+    var hasNewPayment = false;
+    for (final item in items) {
+      final requestId = item['requestId'];
+      if (item['status'] == 'pending' &&
+          requestId is String &&
+          _knownPendingRequestIds.add(requestId)) {
+        hasNewPayment = true;
+      }
+    }
+    if (announceNewPayments && hasNewPayment && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('A new payment is waiting for review.')),
+      );
+    }
+    return items;
   }
 
   Future<void> _refresh() async {
-    setState(() => _verifications = _load());
+    setState(() => _verifications = _load(announceNewPayments: true));
     await _verifications;
+  }
+
+  Future<void> _poll() async {
+    try {
+      final items = await _load(announceNewPayments: true);
+      if (mounted) setState(() => _verifications = Future.value(items));
+    } on Exception catch (error) {
+      debugPrint('Could not poll Finance payment requests: $error');
+    }
+  }
+
+  Future<void> _restorePushRegistration() async {
+    try {
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings();
+      if (!_notificationsAllowed(settings.authorizationStatus)) return;
+      await _requestFcmRegistration();
+    } on Exception catch (error) {
+      _showPushError(error);
+    }
+  }
+
+  bool _notificationsAllowed(AuthorizationStatus status) =>
+      status == AuthorizationStatus.authorized ||
+      status == AuthorizationStatus.provisional;
+
+  Future<String> _requestFcmRegistration() async {
+    final completer = Completer<String>();
+    _registrationCompleter = completer;
+    try {
+      await FirebaseMessaging.instance.register(
+        vapidKey: kIsWeb ? _webVapidKey : null,
+        serviceWorkerScriptPath: kIsWeb ? '/firebase-messaging-sw.js' : null,
+      );
+      return await completer.future.timeout(const Duration(seconds: 30));
+    } finally {
+      if (identical(_registrationCompleter, completer)) {
+        _registrationCompleter = null;
+      }
+    }
+  }
+
+  Future<void> _enablePushNotifications() async {
+    setState(() => _pushBusy = true);
+    try {
+      final settings = await FirebaseMessaging.instance.requestPermission();
+      if (!_notificationsAllowed(settings.authorizationStatus)) {
+        throw StateError('Notification permission was not granted.');
+      }
+      await _requestFcmRegistration();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Finance notifications are enabled.')),
+        );
+      }
+    } on Exception catch (error) {
+      _showPushError(error);
+    } finally {
+      if (mounted) setState(() => _pushBusy = false);
+    }
+  }
+
+  void _handleRegisteredInstallation(String fid) {
+    final completer = _registrationCompleter;
+    final registration = _registerPushInstallation(fid);
+    if (completer == null) {
+      unawaited(registration.catchError(_showPushError));
+      return;
+    }
+    unawaited(
+      registration
+          .then((_) {
+            if (!completer.isCompleted) completer.complete(fid);
+          })
+          .catchError((Object error, StackTrace stackTrace) {
+            if (!completer.isCompleted) {
+              completer.completeError(error, stackTrace);
+            }
+            _showPushError(error);
+          }),
+    );
+  }
+
+  Future<void> _registerPushInstallation(String fid) async {
+    final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (idToken == null) throw StateError('Sign in to continue.');
+    await _api.registerFinanceInstallation(idToken: idToken, fid: fid);
+    _pushFid = fid;
+    _pushIdToken = idToken;
+    if (mounted) setState(() => _pushEnabled = true);
+  }
+
+  void _handlePushMessage(RemoteMessage message) {
+    if (message.data['type'] != 'payment_verification') return;
+    final requestId = message.data['requestId'];
+    if (requestId is String) _knownPendingRequestIds.add(requestId);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('A new payment is waiting for review.')),
+      );
+    }
+    unawaited(_refresh().catchError(_showRefreshError));
+  }
+
+  void _showRefreshError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not refresh payment requests: $error')),
+    );
+  }
+
+  void _showPushError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not enable Finance notifications: $error')),
+    );
   }
 
   @override
@@ -372,14 +554,35 @@ class _FinanceVerificationViewState extends State<_FinanceVerificationView> {
             return const Center(child: CircularProgressIndicator());
           }
           final items = snapshot.data!;
-          if (items.isEmpty) {
-            return const Center(child: Text('No pending payment references.'));
-          }
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (!_pushEnabled)
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.notifications_active_outlined),
+                      title: const Text('Enable payment alerts'),
+                      subtitle: const Text(
+                        'Receive a push notification when a patient submits a payment reference.',
+                      ),
+                      trailing: FilledButton(
+                        onPressed: _pushBusy ? null : _enablePushNotifications,
+                        child: _pushBusy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Enable'),
+                      ),
+                    ),
+                  ),
+                if (items.isEmpty)
+                  const ListTile(title: Text('No pending payment references.')),
                 for (final item in items)
                   _FinanceVerificationCard(item: item, onReviewed: _refresh),
               ],

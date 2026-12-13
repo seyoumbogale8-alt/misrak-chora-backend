@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import unittest
@@ -106,6 +107,8 @@ class _FakeDocument:
         return self
 
     def create(self, data):
+        if self.exists:
+            raise RuntimeError("Document already exists")
         self.data = dict(data)
         self.exists = True
 
@@ -358,30 +361,21 @@ class DoctorConsultationRouteTests(unittest.TestCase):
             "_firebase_services",
             return_value=(auth_client, database),
         ):
-            response = self.client.post(
-                "/api/patient/eligibility",
-                headers={"Authorization": "Bearer test-token"},
-                json={
-                    "category": "private_patient",
-                    "formLanguage": "both",
-                    "paymentReference": "TX-123",
-                    "patientData": {
-                        "fullNameEn": "Demo Patient",
-                        "fullNameAm": "የሙከራ ታካሚ",
-                        "age": 30,
-                        "gender": "female",
-                        "regionEn": "Addis Ababa",
-                        "regionAm": "አዲስ አበባ",
-                        "zoneEn": "Central",
-                        "zoneAm": "መሀል",
-                        "woredaEn": "Woreda 1",
-                        "woredaAm": "ወረዳ 1",
-                        "kebeleEn": "Kebele 1",
-                        "kebeleAm": "ቀበሌ 1",
-                        "phone": "+251911111111",
-                    },
-                },
-            )
+            with patch.object(
+                consultation_api.firestore,
+                "transactional",
+                side_effect=lambda function: function,
+            ):
+                with patch.object(
+                    consultation_api,
+                    "_send_finance_payment_notification",
+                    return_value="sent",
+                ) as send_notification:
+                    response = self.client.post(
+                        "/api/patient/eligibility",
+                        headers={"Authorization": "Bearer test-token"},
+                        json=self._private_patient_payload("TX-123"),
+                    )
 
         self.assertEqual(response.status_code, 201)
         card_number = response.get_json()["cardNumber"]
@@ -398,6 +392,252 @@ class DoctorConsultationRouteTests(unittest.TestCase):
         )
         self.assertEqual(request["status"], "pending")
         self.assertEqual(request["paymentReference"], "TX-123")
+        self.assertEqual(response.get_json()["financeNotificationStatus"], "sent")
+        send_notification.assert_called_once_with(
+            database, response.get_json()["requestId"]
+        )
+        claim = database.collection("payment_reference_claims").document(
+            consultation_api._payment_reference_fingerprint("TX-123")
+        )
+        self.assertTrue(claim.exists)
+
+    def _private_patient_payload(self, payment_reference):
+        return {
+            "category": "private_patient",
+            "formLanguage": "both",
+            "paymentReference": payment_reference,
+            "patientData": {
+                "fullNameEn": "Demo Patient",
+                "fullNameAm": "የሙከራ ታካሚ",
+                "age": 30,
+                "gender": "female",
+                "regionEn": "Addis Ababa",
+                "regionAm": "አዲስ አበባ",
+                "zoneEn": "Central",
+                "zoneAm": "መሀል",
+                "woredaEn": "Woreda 1",
+                "woredaAm": "ወረዳ 1",
+                "kebeleEn": "Kebele 1",
+                "kebeleAm": "ቀበሌ 1",
+                "phone": "+251911111111",
+            },
+        }
+
+    def test_payment_reference_cannot_be_reused_after_submission(self):
+        database = _FakeAdminDatabase()
+        with patch.object(
+            consultation_api.firestore,
+            "transactional",
+            side_effect=lambda function: function,
+        ):
+            with patch.object(
+                consultation_api,
+                "_send_finance_payment_notification",
+                return_value="sent",
+            ) as send_notification:
+                with patch.object(
+                    consultation_api,
+                    "_firebase_services",
+                    return_value=(_FakeAuth("patient-1"), database),
+                ):
+                    first_response = self.client.post(
+                        "/api/patient/eligibility",
+                        headers={"Authorization": "Bearer test-token"},
+                        json=self._private_patient_payload("  AbC-123  "),
+                    )
+                with patch.object(
+                    consultation_api,
+                    "_firebase_services",
+                    return_value=(_FakeAuth("patient-2"), database),
+                ):
+                    second_response = self.client.post(
+                        "/api/patient/eligibility",
+                        headers={"Authorization": "Bearer test-token"},
+                        json=self._private_patient_payload("abc-123"),
+                    )
+
+        self.assertEqual(first_response.status_code, 201)
+        self.assertEqual(second_response.status_code, 409)
+        self.assertEqual(
+            second_response.get_json()["error"],
+            "payment_reference_already_used",
+        )
+        self.assertEqual(
+            len(list(database.collection("consultation_requests").stream())),
+            1,
+        )
+        self.assertEqual(
+            len(list(database.collection("patient_profiles").stream())),
+            1,
+        )
+        send_notification.assert_called_once()
+
+    def test_legacy_payment_reference_cannot_be_reused(self):
+        database = _FakeAdminDatabase()
+        database.collection("consultation_requests").document("legacy").create(
+            {
+                "category": "private_patient",
+                "paymentReference": "OLD-REF",
+            }
+        )
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("patient-2"), database),
+        ):
+            response = self.client.post(
+                "/api/patient/eligibility",
+                headers={"Authorization": "Bearer test-token"},
+                json=self._private_patient_payload("OLD-REF"),
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.get_json()["error"],
+            "payment_reference_already_used",
+        )
+
+    def test_finance_can_register_and_remove_push_installation(self):
+        database = _FakeAdminDatabase()
+        fid = "firebase-installation-id-finance-123456"
+        installation_id = hashlib.sha256(fid.encode("utf-8")).hexdigest()
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(_FakeAuth("finance-1", {"finance": True}), database),
+        ):
+            response = self.client.post(
+                "/api/finance/notifications/installation",
+                headers={"Authorization": "Bearer test-token"},
+                json={"fid": fid},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(
+                database.collection("finance_push_installations")
+                .document(installation_id)
+                .exists
+            )
+            delete_response = self.client.delete(
+                "/api/finance/notifications/installation",
+                headers={"Authorization": "Bearer test-token"},
+                json={"fid": fid},
+            )
+        self.assertEqual(delete_response.status_code, 200)
+        self.assertFalse(
+            database.collection("finance_push_installations")
+            .document(installation_id)
+            .exists
+        )
+
+    def test_non_finance_cannot_register_push_installation(self):
+        with patch.object(
+            consultation_api,
+            "_firebase_services",
+            return_value=(
+                _FakeAuth("pharmacy-1", {"pharmacy": True}),
+                _UnexpectedDatabase(),
+            ),
+        ):
+            response = self.client.post(
+                "/api/finance/notifications/installation",
+                headers={"Authorization": "Bearer test-token"},
+                json={"fid": "firebase-installation-id-finance-123456"},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "finance_role_required")
+
+    def test_finance_push_uses_generic_payment_notification(self):
+        database = _FakeAdminDatabase()
+        fid = "firebase-installation-id-finance-123456"
+        database.collection("finance_push_installations").document("install-1").create(
+            {"fid": fid}
+        )
+        send_result = SimpleNamespace(
+            success_count=1,
+            responses=[SimpleNamespace(success=True, exception=None)],
+        )
+        with self.client.application.app_context():
+            with patch.object(
+                consultation_api.messaging,
+                "send_each_for_multicast",
+                return_value=send_result,
+            ) as send_message:
+                status = consultation_api._send_finance_payment_notification(
+                    database,
+                    "request-1",
+                )
+        self.assertEqual(status, "sent")
+        message = send_message.call_args.args[0]
+        self.assertEqual(message.data["type"], "payment_verification")
+        self.assertEqual(message.data["requestId"], "request-1")
+        self.assertEqual(
+            message.notification.title,
+            "Payment verification needed",
+        )
+        self.assertNotIn(fid, message.notification.body)
+        self.assertEqual(message.fids, [fid])
+
+    def test_finance_role_removal_clears_registered_push_installations(self):
+        auth_client = _FakeStaffAuth(
+            "ict-owner",
+            "finance@example.com",
+            {"finance": True},
+        )
+        database = _FakeAdminDatabase()
+        installation = database.collection(
+            "finance_push_installations"
+        ).document("installation-1")
+        installation.create(
+            {"uid": "staff-user", "fid": "firebase-installation-id-123456"}
+        )
+        with patch.dict(os.environ, {"ICT_ADMIN_UID": "ict-owner"}):
+            with patch.object(
+                consultation_api,
+                "_firebase_services",
+                return_value=(auth_client, database),
+            ):
+                response = self.client.post(
+                    "/api/ict/unit-roles",
+                    headers={"Authorization": "Bearer test-token"},
+                    json={
+                        "email": "finance@example.com",
+                        "role": "finance",
+                        "enabled": False,
+                    },
+                )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(installation.exists)
+
+    def test_invalid_fcm_installation_is_removed_after_send(self):
+        database = _FakeAdminDatabase()
+        fid = "firebase-installation-id-finance-123456"
+        installation_id = hashlib.sha256(fid.encode("utf-8")).hexdigest()
+        installation = database.collection(
+            "finance_push_installations"
+        ).document(installation_id)
+        installation.create({"fid": fid})
+        send_result = SimpleNamespace(
+            success_count=0,
+            responses=[
+                SimpleNamespace(
+                    success=False,
+                    exception=consultation_api.exceptions.InvalidArgumentError(
+                        "Invalid FID"
+                    ),
+                )
+            ],
+        )
+        with self.client.application.app_context():
+            with patch.object(
+                consultation_api.messaging,
+                "send_each_for_multicast",
+                return_value=send_result,
+            ):
+                status = consultation_api._send_finance_payment_notification(
+                    database,
+                    "request-1",
+                )
+        self.assertEqual(status, "failed")
+        self.assertFalse(installation.exists)
 
     def test_patient_mixed_language_form_is_rejected(self):
         with patch.object(

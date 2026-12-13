@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -55,6 +57,9 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'consent': 'ያስገባሁት መረጃ ለሆስፒታሉ ሰራተኞች እንዲታይ እስማማለሁ።',
       'submit': 'ለማረጋገጥ ላክ',
       'approved': 'መረጃዎ ተረጋግጧል። ከታች የሕክምና ክፍልን ይምረጡ።',
+      'paymentPending':
+          'የክፍያ ማረጋገጫ ለFinance ተልኳል። ማረጋገጫው እስኪጠናቀቅ ድረስ ይጠብቁ፤ ሁኔታው በራሱ ይዘምናል።',
+      'requestPending': 'ጥያቄዎ በግምገማ ላይ ነው። እባክዎ ይጠብቁ፤ ሁኔታው በራሱ ይዘምናል።',
       'rejected': 'ጥያቄዎ አልተፈቀደም። እባክዎ ሆስፒታሉን ያነጋግሩ።',
       'signOut': 'ውጣ',
       'required': 'ይህን መረጃ ያስገቡ።',
@@ -108,6 +113,8 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       'consent': 'I agree to share this contact and verification information with authorized hospital staff.',
       'submit': 'Submit for verification',
       'approved': 'Your eligibility is verified. Choose a department below.',
+      'paymentPending': 'Your payment is with Finance for verification. Please wait here; this page will update automatically.',
+      'requestPending': 'Your request is under review. Please wait here; this page will update automatically.',
       'rejected': 'Your request was not approved. Please contact the hospital.',
       'signOut': 'Sign out',
       'required': 'This field is required.',
@@ -299,6 +306,7 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
   bool _submitting = false;
   Future<Map<String, dynamic>>? _eligibilityStatusFuture;
   String? _eligibilityStatusUid;
+  Timer? _eligibilityPollTimer;
   Future<List<Map<String, dynamic>>>? _opdOptionsFuture;
   String? _opdOptionsUid;
 
@@ -309,6 +317,7 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
 
   @override
   void dispose() {
+    _eligibilityPollTimer?.cancel();
     _messageController.dispose();
     _preferredTimeController.dispose();
     _emailController.dispose();
@@ -514,6 +523,24 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
       _eligibilityStatusUid = null;
       _eligibilityStatusFuture = null;
     });
+  }
+
+  void _startEligibilityStatusPolling(User user) {
+    if (_eligibilityPollTimer != null) return;
+    _eligibilityPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
+        return;
+      }
+      setState(() {
+        _eligibilityStatusUid = null;
+        _eligibilityStatusFuture = null;
+      });
+    });
+  }
+
+  void _stopEligibilityStatusPolling() {
+    _eligibilityPollTimer?.cancel();
+    _eligibilityPollTimer = null;
   }
 
   Future<Map<String, dynamic>> _eligibilityStatus(User user) {
@@ -846,8 +873,33 @@ class _ConsultationAccessScreenState extends State<ConsultationAccessScreen> {
               }
               final status = statusSnapshot.data!['status'];
               if (status == 'approved') {
+                _stopEligibilityStatusPolling();
                 return _buildConsultationComposer(user);
               }
+              if (status == 'pending') {
+                _startEligibilityStatusPolling(user);
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text(
+                          _text(
+                            statusSnapshot.data!['paymentStatus'] == 'pending'
+                                ? 'paymentPending'
+                                : 'requestPending',
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              _stopEligibilityStatusPolling();
               return Column(
                 children: [
                   if (status == 'rejected')

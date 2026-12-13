@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import os
@@ -6,7 +7,7 @@ import secrets
 import uuid
 
 import firebase_admin
-from firebase_admin import auth, credentials, exceptions, firestore
+from firebase_admin import auth, credentials, exceptions, firestore, messaging
 from flask import Blueprint, current_app, jsonify, request
 from google.auth.exceptions import DefaultCredentialsError
 
@@ -396,8 +397,10 @@ def _create_patient_request(
     profile,
     source,
     payment_reference=None,
+    transaction=None,
+    request_id=None,
 ):
-    request_id = uuid.uuid4().hex
+    request_id = request_id or uuid.uuid4().hex
     status = "pending" if category == "private_patient" else "approved"
     request_data = {
         "uid": claims["uid"],
@@ -421,8 +424,153 @@ def _create_patient_request(
         )
     else:
         request_data["eligibilityCard"] = card_number
-    db.collection("consultation_requests").document(request_id).set(request_data)
+    request_ref = db.collection("consultation_requests").document(request_id)
+    if transaction is None:
+        request_ref.set(request_data)
+    else:
+        transaction.create(request_ref, request_data)
     return request_id, status
+
+
+def _payment_reference_fingerprint(reference):
+    normalized = "".join(reference.split()).casefold()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _legacy_payment_reference_exists(db, fingerprint):
+    for document in (
+        db.collection("consultation_requests")
+        .where("category", "==", "private_patient")
+        .stream()
+    ):
+        data = document.to_dict()
+        reference = data.get("paymentReference")
+        if (
+            data.get("category") == "private_patient"
+            and isinstance(reference, str)
+            and _payment_reference_fingerprint(reference) == fingerprint
+        ):
+            return True
+    return False
+
+
+def _create_private_patient_registration(
+    db,
+    claims,
+    card_number,
+    profile,
+    profile_data,
+    payment_reference,
+):
+    request_id = uuid.uuid4().hex
+    reference_fingerprint = _payment_reference_fingerprint(payment_reference)
+    claim_ref = db.collection("payment_reference_claims").document(
+        reference_fingerprint
+    )
+    profile_ref = db.collection("patient_profiles").document(card_number)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def create_registration(transaction):
+        claim_snapshot = transaction.get(claim_ref)
+        profile_snapshot = transaction.get(profile_ref)
+        if claim_snapshot.exists:
+            return "payment_reference_already_used"
+        if profile_snapshot.exists:
+            return "patient_card_collision"
+
+        transaction.create(
+            claim_ref,
+            {
+                "requestId": request_id,
+                "patientUid": claims["uid"],
+                "createdAt": firestore.SERVER_TIMESTAMP,
+            },
+        )
+        transaction.create(profile_ref, profile_data)
+        _create_patient_request(
+            db,
+            claims,
+            "private_patient",
+            card_number,
+            profile,
+            "new_registration",
+            payment_reference,
+            transaction=transaction,
+            request_id=request_id,
+        )
+        return "created"
+
+    return create_registration(transaction), request_id
+
+
+def _send_finance_payment_notification(db, request_id):
+    try:
+        fids = [
+            document.to_dict().get("fid")
+            for document in db.collection("finance_push_installations").stream()
+            if isinstance(document.to_dict().get("fid"), str)
+        ]
+    except (exceptions.FirebaseError, ValueError):
+        current_app.logger.exception(
+            "Could not load Finance push devices for payment request %s",
+            request_id,
+        )
+        return "failed"
+    if not fids:
+        current_app.logger.warning(
+            "No Finance push devices registered for payment request %s",
+            request_id,
+        )
+        return "no_registered_devices"
+
+    succeeded = 0
+    for offset in range(0, len(fids), 500):
+        batch = fids[offset : offset + 500]
+        try:
+            result = messaging.send_each_for_multicast(
+                messaging.MulticastMessage(
+                    notification=messaging.Notification(
+                        title="Payment verification needed",
+                        body="A private-patient payment is waiting for review.",
+                    ),
+                    webpush=messaging.WebpushConfig(
+                        fcm_options=messaging.WebpushFCMOptions(
+                            link="https://ecl3h-ai.web.app/"
+                        )
+                    ),
+                    data={
+                        "type": "payment_verification",
+                        "requestId": request_id,
+                    },
+                    fids=batch,
+                )
+            )
+        except (exceptions.FirebaseError, ValueError):
+            current_app.logger.exception(
+                "Could not send Finance payment notification for request %s",
+                request_id,
+            )
+            continue
+
+        succeeded += result.success_count
+        for fid, response in zip(batch, result.responses):
+            if response.success or not isinstance(
+                response.exception,
+                (messaging.UnregisteredError, exceptions.InvalidArgumentError),
+            ):
+                continue
+            installation_id = hashlib.sha256(fid.encode("utf-8")).hexdigest()
+            try:
+                db.collection("finance_push_installations").document(
+                    installation_id
+                ).delete()
+            except exceptions.FirebaseError:
+                current_app.logger.exception(
+                    "Could not remove invalid Finance push token"
+                )
+
+    return "sent" if succeeded else "failed"
 
 
 def _has_only_unit_role(claims, role):
@@ -768,6 +916,7 @@ def manage_unit_roles():
             or (user.custom_claims or {}).get("ict_admin") is True
         ):
             return jsonify({"error": "ict_admin_role_managed_separately"}), 409
+        had_finance_role = (user.custom_claims or {}).get("finance") is True
         if enabled and not created:
             auth_client.update_user(user.uid, password=password)
         custom_claims = dict(user.custom_claims or {})
@@ -789,6 +938,11 @@ def manage_unit_roles():
             )
         elif unit_user_ref.get().exists:
             unit_user_ref.delete()
+        if had_finance_role and (not enabled or role != "finance"):
+            installations = db.collection("finance_push_installations")
+            for document in installations.stream():
+                if document.to_dict().get("uid") == user.uid:
+                    installations.document(document.id).delete()
     except auth.UserNotFoundError:
         return jsonify({"error": "unit_user_account_not_found"}), 404
     except (ValueError, exceptions.FirebaseError):
@@ -811,12 +965,23 @@ def create_patient_eligibility():
     if values is None:
         return jsonify({"error": "invalid_patient_details"}), 400
     category = body["category"]
+    profile = dict(values)
+    payment_reference = profile.pop("paymentReference", None)
+    if category == "private_patient":
+        fingerprint = _payment_reference_fingerprint(payment_reference)
+        try:
+            if _legacy_payment_reference_exists(db, fingerprint):
+                return jsonify({"error": "payment_reference_already_used"}), 409
+        except exceptions.FirebaseError:
+            current_app.logger.exception(
+                "Could not check payment reference reuse"
+            )
+            return jsonify({"error": "payment_store_unavailable"}), 503
+
     card_number = _generate_patient_card(db)
     if card_number is None:
         return jsonify({"error": "patient_card_generation_failed"}), 503
 
-    profile = dict(values)
-    payment_reference = profile.pop("paymentReference", None)
     profile_data = {
         "uid": claims["uid"],
         "category": category,
@@ -826,16 +991,37 @@ def create_patient_eligibility():
         "createdAt": firestore.SERVER_TIMESTAMP,
     }
     try:
-        db.collection("patient_profiles").document(card_number).set(profile_data)
-        request_id, status = _create_patient_request(
-            db,
-            claims,
-            category,
-            card_number,
-            profile,
-            "new_registration",
-            payment_reference,
-        )
+        if category == "private_patient":
+            result, request_id = _create_private_patient_registration(
+                db,
+                claims,
+                card_number,
+                profile,
+                profile_data,
+                payment_reference,
+            )
+            if result == "payment_reference_already_used":
+                return jsonify({"error": result}), 409
+            if result != "created":
+                return jsonify({"error": "patient_card_generation_failed"}), 503
+            status = "pending"
+            notification_status = _send_finance_payment_notification(
+                db, request_id
+            )
+        else:
+            db.collection("patient_profiles").document(card_number).set(
+                profile_data
+            )
+            request_id, status = _create_patient_request(
+                db,
+                claims,
+                category,
+                card_number,
+                profile,
+                "new_registration",
+                payment_reference,
+            )
+            notification_status = None
     except exceptions.FirebaseError:
         current_app.logger.exception("Could not create patient eligibility request")
         return jsonify({"error": "patient_registration_failed"}), 500
@@ -846,6 +1032,11 @@ def create_patient_eligibility():
                 "cardNumber": card_number,
                 "status": status,
                 "category": category,
+                **(
+                    {"financeNotificationStatus": notification_status}
+                    if notification_status is not None
+                    else {}
+                ),
             }
         ),
         201,
@@ -1487,6 +1678,48 @@ def list_payment_verifications():
     except exceptions.FirebaseError:
         current_app.logger.exception("Could not list payment verifications")
         return jsonify({"error": "payment_store_unavailable"}), 503
+
+
+@doctor_consultations.route(
+    "/api/finance/notifications/installation",
+    methods=["POST", "DELETE"],
+)
+def manage_finance_notification_installation():
+    identity, claims, error = _request_identity()
+    if error:
+        return error
+    _, db = identity
+    if not _has_only_unit_role(claims, "finance"):
+        return jsonify({"error": "finance_role_required"}), 403
+
+    body = _json_object()
+    fid = body.get("fid") if body else None
+    if (
+        set(body or {}) != {"fid"}
+        or not isinstance(fid, str)
+        or not 10 <= len(fid) <= 200
+    ):
+        return jsonify({"error": "invalid_notification_installation"}), 400
+
+    installation_id = hashlib.sha256(fid.encode("utf-8")).hexdigest()
+    installation_ref = db.collection("finance_push_installations").document(
+        installation_id
+    )
+    try:
+        if request.method == "DELETE":
+            installation_ref.delete()
+            return jsonify({"registered": False})
+        installation_ref.set(
+            {
+                "uid": claims["uid"],
+                "fid": fid,
+                "updatedAt": firestore.SERVER_TIMESTAMP,
+            }
+        )
+    except exceptions.FirebaseError:
+        current_app.logger.exception("Could not save Finance push installation")
+        return jsonify({"error": "notification_registration_failed"}), 503
+    return jsonify({"registered": True})
 
 
 @doctor_consultations.route(

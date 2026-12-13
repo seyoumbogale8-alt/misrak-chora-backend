@@ -367,6 +367,30 @@ class DoctorConsultationsApi {
     body: {'amount': amount, 'status': status},
   );
 
+  Future<void> registerFinanceInstallation({
+    required String idToken,
+    required String fid,
+  }) async {
+    await _send(
+      'POST',
+      '/api/finance/notifications/installation',
+      idToken: idToken,
+      body: {'fid': fid},
+    );
+  }
+
+  Future<void> unregisterFinanceInstallation({
+    required String idToken,
+    required String fid,
+  }) async {
+    await _send(
+      'DELETE',
+      '/api/finance/notifications/installation',
+      idToken: idToken,
+      body: {'fid': fid},
+    );
+  }
+
   Future<List<Map<String, dynamic>>> getAssignedUnitOrders({
     required String idToken,
     required String unit,
@@ -421,6 +445,11 @@ class DoctorConsultationsApi {
     final response = switch (method) {
       'GET' => await _client.get(uri, headers: headers),
       'POST' => await _client.post(
+        uri,
+        headers: headers,
+        body: jsonEncode(body),
+      ),
+      'DELETE' => await _client.delete(
         uri,
         headers: headers,
         body: jsonEncode(body),
